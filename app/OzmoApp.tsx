@@ -6497,7 +6497,7 @@ export default function OzmoApp() {
           <InventoryPage
             clients={clients}
             onChanged={loadData}
-            canAdjust={user.role === "account_manager"}
+            canAdjust={user.role === "account_manager" || user.role === "content_manager"}
             reelsOnly={false}
           />
         );

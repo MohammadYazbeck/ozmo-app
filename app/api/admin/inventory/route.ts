@@ -9,11 +9,15 @@ import { damascusDate } from "@/lib/time";
 export async function POST(request: Request) {
   try {
     const actor = await requireUser(request);
-    if (actor.role !== "admin" && actor.role !== "account_manager") {
+    if (
+      actor.role !== "admin" &&
+      actor.role !== "account_manager" &&
+      actor.role !== "content_manager"
+    ) {
       throw new AuthError(
         403,
         "INVENTORY_MANAGER_REQUIRED",
-        "Only administrators and account managers can adjust inventory.",
+        "Only administrators, account managers and content managers can adjust inventory.",
       );
     }
     await ensureDatabase();

@@ -73,7 +73,7 @@ test("keeps privileged operations behind server-side role checks", async () => {
   ]);
 
   assert.match(inventory, /requireUser\(request\)/);
-  assert.match(inventory, /actor\.role !== "admin" && actor\.role !== "account_manager"/);
+  assert.match(inventory, /actor\.role !== "admin"[\s\S]+actor\.role !== "account_manager"[\s\S]+actor\.role !== "content_manager"/);
   assert.match(clients, /requireUser\(request\)/);
   assert.match(manualNotifications, /requireAdmin\(request\)/);
   assert.match(manualNotifications, /suppressPush: true/);
