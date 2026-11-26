@@ -1,11 +1,21 @@
 services:
   web:
-    image: ozmo-app:latest
+    image: ozmo-app:remediated-20261118
     build:
       context: .
       dockerfile: Dockerfile
     container_name: ozmo-app-web
     restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: "1.0"
+    stop_grace_period: 30s
     env_file:
       - .env.production
     environment:
@@ -16,6 +26,9 @@ services:
       OZMO_FORCE_SECURE_COOKIES: "1"
     volumes:
       - ozmo-app-data:/app/data
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=268435456,uid=1000,gid=1000
+      - /app/.next/cache:rw,noexec,nosuid,size=67108864,uid=1000,gid=1000
     networks:
       - web
       - internal
@@ -44,15 +57,27 @@ services:
       start_period: 30s
 
   scheduler:
-    image: ozmo-app:latest
+    image: ozmo-app:remediated-20261118
     container_name: ozmo-app-scheduler
     restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: "0.25"
+    stop_grace_period: 30s
     env_file:
       - .env.production
     environment:
       OZMO_BASE_URL: http://web:3000
       OZMO_ALLOW_PUBLIC_SCHEDULER_URL: "1"
     command: ["node", "scripts/local-scheduler.mjs"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=67108864,uid=1000,gid=1000
     depends_on:
       web:
         condition: service_healthy
@@ -60,9 +85,17 @@ services:
       - internal
 
   migrate:
-    image: ozmo-app:latest
+    image: ozmo-app:remediated-20261118
     profiles: ["tools"]
     user: node
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=67108864,uid=1000,gid=1000
     volumes:
       - ozmo-app-data:/app/data
       - ./migration:/migration:ro

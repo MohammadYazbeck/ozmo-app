@@ -85,6 +85,8 @@ export async function POST(request: Request) {
           summaries: 0,
           ticketAlerts: 0,
           sessionsMarkedMissed: 0,
+          emailsSent: 0,
+          emailsFailed: 0,
         },
       });
     }

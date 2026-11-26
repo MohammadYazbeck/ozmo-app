@@ -108,3 +108,55 @@ test("ships a safe legacy D1 import path", async () => {
   assert.match(importer, /refusing to overwrite/);
   assert.match(importer, /await backup\(sourceDatabase, destination\)/);
 });
+
+test("supports task managers, report-linked ticket activity and one shared calendar", async () => {
+  const [database, migration, tickets, reports, calendar, staffUi] = await Promise.all([
+    readFile(new URL("../lib/db.ts", import.meta.url), "utf8"),
+    readFile(new URL("../lib/story-role-migration.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/tickets/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/reports/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/calendar/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/OzmoApp.tsx", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(database, /'content_manager','task_manager'/);
+  assert.match(database, /status IN \('open','in_progress','completed','missed'\)/);
+  assert.match(database, /CREATE TABLE IF NOT EXISTS calendar_meetings/);
+  assert.match(database, /CREATE TABLE IF NOT EXISTS calendar_meeting_attendees/);
+  assert.match(migration, /tables = \["users", "tickets"/);
+  assert.match(migration, /INSERT INTO "\$\{temporary\}" \(\$\{columns\}\) SELECT/);
+  assert.match(tickets, /user\.role === "task_manager"/);
+  assert.match(tickets, /ticket_missed/);
+  assert.match(tickets, /missedReason/);
+  assert.match(reports, /te\.occurred_on=\?/);
+  assert.match(reports, /ticketActivity/);
+  assert.match(calendar, /body\?\.action === "meeting_save"/);
+  assert.match(calendar, /body\?\.action === "meeting_status"/);
+  assert.match(staffUi, /title="Calendar"/);
+  assert.match(staffUi, /ReportTicketsPanel/);
+  assert.match(staffUi, /MEETING_STATUS_AR/);
+});
+
+test("queues important team emails with SMTP retries and per-user controls", async () => {
+  const [database, emailService, notifications, usersRoute, environment, staffUi] = await Promise.all([
+    readFile(new URL("../lib/db.ts", import.meta.url), "utf8"),
+    readFile(new URL("../lib/email.ts", import.meta.url), "utf8"),
+    readFile(new URL("../lib/notifications.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/admin/users/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../.env.production.example", import.meta.url), "utf8"),
+    readFile(new URL("../app/OzmoApp.tsx", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(database, /CREATE TABLE IF NOT EXISTS email_deliveries/);
+  assert.match(database, /email_notifications_enabled INTEGER NOT NULL DEFAULT 1/);
+  assert.match(emailService, /smtp\.hostinger\.com|SMTP_HOST/);
+  assert.match(emailService, /attempt_count<3/);
+  assert.match(emailService, /processQueuedEmails/);
+  assert.match(notifications, /queueNotificationEmail/);
+  assert.match(notifications, /emailsSent/);
+  assert.match(usersRoute, /emailNotificationsEnabled/);
+  assert.match(environment, /SMTP_USER=ozmomail@ozmo\.media/);
+  assert.match(environment, /OZMO_EMAIL_FROM="OZMO <team@ozmo\.media>"/);
+  assert.match(staffUi, /Test email/);
+  assert.match(staffUi, /EmailDeliveryPanel/);
+});

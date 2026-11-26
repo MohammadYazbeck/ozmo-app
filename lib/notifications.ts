@@ -1,5 +1,6 @@
 import { ensureDatabase, getD1 } from "@/lib/db";
 import { sendPushToUser } from "@/lib/push";
+import { processQueuedEmails, queueNotificationEmail } from "@/lib/email";
 import {
   clockMinutes,
   getCompanySchedule,
@@ -27,9 +28,11 @@ type NotificationKind =
   | "ticket_assigned"
   | "ticket_updated"
   | "ticket_completed"
+  | "ticket_missed"
   | "ticket_due_soon"
   | "ticket_overdue"
-  | "ticket_scheduled";
+  | "ticket_scheduled"
+  | "calendar_meeting";
 
 type NotificationInput = {
   recipientUserIds: number[];
@@ -42,6 +45,7 @@ type NotificationInput = {
   relatedClientId?: number | null;
   dueAt?: string;
   suppressPush?: boolean;
+  suppressEmail?: boolean;
 };
 
 export type NotificationRecord = {
@@ -85,6 +89,8 @@ type TickCounts = {
   summaries: number;
   ticketAlerts: number;
   sessionsMarkedMissed: number;
+  emailsSent: number;
+  emailsFailed: number;
 };
 
 type DamascusClock = {
@@ -244,6 +250,16 @@ export async function enqueueNotification(input: NotificationInput) {
       .run();
     const changes = rowChanges(result);
     inserted += changes;
+    if (changes > 0 && !input.suppressEmail) {
+      const notificationId = Number(result.meta?.last_row_id ?? 0);
+      if (notificationId > 0) {
+        try {
+          await queueNotificationEmail({ notificationId, userId, kind: input.kind, titleEn: input.titleEn, titleAr: input.titleAr, messageEn: input.messageEn, messageAr: input.messageAr });
+        } catch (emailQueueError) {
+          console.error("OZMO could not queue an email notification", emailQueueError);
+        }
+      }
+    }
     if (changes > 0 && !input.suppressPush) {
       try {
         await sendPushToUser(userId, {
@@ -557,7 +573,7 @@ async function processInventoryAlerts() {
       drafts: number;
     }>();
   const adminIds = await getActiveUserIds(["admin"]);
-  const managerIds = await getActiveUserIds(["admin", "account_manager"]);
+  const managerIds = await getActiveUserIds(["admin", "account_manager", "task_manager"]);
   const thresholds = {
     reel: await getSettingNumber("low_reel_threshold", 4),
     post: await getOptionalSettingNumber("low_post_threshold"),
@@ -702,7 +718,7 @@ export async function notifySessionStatus(sessionId: number) {
     }>();
   if (!session || !["cancelled", "missed"].includes(session.status)) return 0;
 
-  const recipientIds = await getActiveUserIds(["admin", "account_manager"]);
+  const recipientIds = await getActiveUserIds(["admin", "account_manager", "task_manager"]);
   const isCancelled = session.status === "cancelled";
   const inserted = await enqueueNotification({
     recipientUserIds: recipientIds,
@@ -758,7 +774,7 @@ async function processSessionAlerts(now: Date, clock: DamascusClock) {
        WHERE c.is_active=1
          AND s.status = 'scheduled'
          AND creator.is_active=1
-         AND creator.role='account_manager'
+         AND creator.role IN ('account_manager','task_manager')
          AND NOT EXISTS (
            SELECT 1 FROM session_deletions d WHERE d.session_id=s.id
          )`,
@@ -972,6 +988,7 @@ export async function runNotificationTick(date = new Date()): Promise<TickCounts
   const sessions = await processSessionAlerts(date, clock);
   const summaries = await processManagerSummaries(clock);
   const ticketAlerts = await processTicketDeadlineAlerts(date);
+  const emailDeliveries = await processQueuedEmails();
   return {
     reportReminders: reports.reminders,
     reportEscalations: reports.escalations,
@@ -980,6 +997,8 @@ export async function runNotificationTick(date = new Date()): Promise<TickCounts
     summaries,
     ticketAlerts,
     sessionsMarkedMissed: sessions.markedMissed,
+    emailsSent: emailDeliveries.sent,
+    emailsFailed: emailDeliveries.failed,
   };
 }
 

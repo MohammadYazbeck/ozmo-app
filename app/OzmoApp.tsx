@@ -30,13 +30,15 @@ type BeforeInstallPromptEvent = Event & {
 
 let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
 
-type Role = "admin" | "editor" | "designer" | "account_manager" | "content_creator" | "content_manager";
+type Role = "admin" | "editor" | "designer" | "account_manager" | "content_creator" | "content_manager" | "task_manager";
 
 type User = {
   id: string | number;
   username: string;
   displayName: string;
   phone: string;
+  email?: string | null;
+  emailNotificationsEnabled?: boolean;
   role: Role;
   isActive?: boolean;
   hasPassword?: boolean;
@@ -106,6 +108,25 @@ type DailyReport = {
   editTokensRemaining?: number;
   canCorrect?: boolean;
   tasks: ReportTask[];
+  ticketActivity?: Array<{
+    id: string;
+    ticketId: string;
+    ticketTitle: string;
+    eventType: "status_changed" | "checkpoint_completed" | "checkpoint_reopened" | "ticket_missed";
+    detail: string;
+    checkpointLabel?: string | null;
+    createdAt: string;
+  }>;
+};
+
+type ReportTicket = {
+  id: string;
+  title: string;
+  status: "open" | "in_progress" | "completed" | "missed";
+  priority: "normal" | "high" | "very_high";
+  clientName?: string | null;
+  dueAt?: string | null;
+  checkpoints: Array<{ id: string; label: string; completed: boolean }>;
 };
 
 type NotificationItem = {
@@ -446,7 +467,10 @@ const ACTIONS: Record<Exclude<Role, "admin">, ActionOption[]> = {
     { value: "publish_post", label: "Published post", ar: "نشر بوست", effect: "post_take" },
     { value: "publish_story", label: "Published story", ar: "نشر ستوري", effect: "story_take" },
   ],
+  task_manager: [],
 };
+
+ACTIONS.task_manager = ACTIONS.account_manager;
 
 const ROLE_LABELS: Record<Role, string> = {
   admin: "Administrator",
@@ -455,6 +479,7 @@ const ROLE_LABELS: Record<Role, string> = {
   account_manager: "Account manager",
   content_creator: "Content creator",
   content_manager: "Content manager",
+  task_manager: "Task manager",
 };
 
 const ACTION_LABELS: Record<string, string> = Object.values(ACTIONS)
@@ -1174,6 +1199,58 @@ function NotificationCenter({
   );
 }
 
+function ReportTicketsPanel({ report, onChanged }: { report: DailyReport; onChanged: () => Promise<void> }) {
+  const [tickets, setTickets] = useState<ReportTicket[]>([]);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const result = await api<{ tickets: ReportTicket[] }>("/api/tickets?scope=mine");
+      setTickets(result.tickets.filter((ticket) => !["completed", "missed"].includes(ticket.status)));
+    } catch (loadError) {
+      setError((loadError as Error).message);
+    }
+  }, []);
+
+  useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load]);
+
+  async function update(ticketId: string, body: Record<string, unknown>) {
+    setBusy(ticketId);
+    setError("");
+    try {
+      await api("/api/tickets", { method: "PATCH", body: JSON.stringify({ ticketId, ...body }) });
+      await Promise.all([load(), onChanged()]);
+    } catch (updateError) {
+      setError((updateError as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const activity = report.ticketActivity ?? [];
+  const activityLabel = (item: NonNullable<DailyReport["ticketActivity"]>[number]) => {
+    if (item.eventType === "checkpoint_completed") return `Completed checkpoint “${item.checkpointLabel ?? "Checkpoint"}”`;
+    if (item.eventType === "checkpoint_reopened") return `Reopened checkpoint “${item.checkpointLabel ?? "Checkpoint"}”`;
+    if (item.eventType === "ticket_missed") return `Marked ticket Missed · ${item.detail}`;
+    const next = item.detail.split("->")[1];
+    return `Changed status to ${next === "in_progress" ? "In Progress" : next === "completed" ? "Completed" : "Open"}`;
+  };
+
+  return (
+    <section className="content-card report-tickets-card">
+      <header className="section-header"><div><span className="eyebrow">Assigned work</span><h2>My tickets</h2><p className="muted">Ticket changes are recorded automatically in today’s report.</p></div><button className="button button-secondary" type="button" onClick={() => void load()} disabled={Boolean(busy)}><Icon name="refresh" size={15} /> Refresh</button></header>
+      {error && <div className="form-error">{error}</div>}
+      {tickets.length ? <div className="report-ticket-list">{tickets.map((ticket) => <article key={ticket.id}>
+        <header><div><strong>{ticket.title}</strong><small>{ticket.clientName || "Internal task"}</small></div><span className={`ticket-priority priority-${ticket.priority}`}>{ticket.priority === "very_high" ? "Very high" : ticket.priority === "high" ? "High" : "Normal"}</span></header>
+        <label>Status<select value={ticket.status} disabled={busy === ticket.id} onChange={(event) => void update(ticket.id, { action: "status", status: event.target.value })}><option value="open">Open</option><option value="in_progress">In progress</option><option value="completed">Completed</option></select></label>
+        {ticket.checkpoints.length > 0 && <div className="report-ticket-checkpoints">{ticket.checkpoints.map((checkpoint) => <label key={checkpoint.id}><input type="checkbox" checked={checkpoint.completed} disabled={busy === ticket.id} onChange={() => void update(ticket.id, { action: "toggle_checkpoint", checkpointId: checkpoint.id, completed: !checkpoint.completed })} /><span>{checkpoint.label}</span></label>)}</div>}
+      </article>)}</div> : <div className="empty-state compact"><strong>No active assigned tickets</strong><p>New assignments will appear here automatically.</p></div>}
+      {activity.length > 0 && <div className="report-ticket-activity"><header><strong>Automatically added today</strong><span>{activity.length}</span></header>{activity.map((item) => <div key={item.id}><Icon name="check" size={14} /><span><strong>{item.ticketTitle}</strong><small>{activityLabel(item)}</small></span><time>{formatDate(item.createdAt, true)}</time></div>)}</div>}
+    </section>
+  );
+}
+
 function StaffReport({
   user,
   clients,
@@ -1450,6 +1527,8 @@ function StaffReport({
           </span>
         </div>
       </section>
+
+      <ReportTicketsPanel report={report} onChanged={onRefresh} />
 
       {submitted && !correctionMode && report.canCorrect && (
         <section className="correction-token-card">
@@ -3268,6 +3347,28 @@ function ClientBriefPage({ clients }: { clients: Client[] }) {
 
 type CalendarItem = { id: string; clientId: string; clientName: string; date: string; contentType: "reel" | "post"; status: "planned" | "ready" | "link_added" | "viewed" | "published"; reviewUrl?: string | null; viewedAt?: string | null };
 type CalendarRule = { clientId: string; weekday: number; contentType: "reel" | "post" };
+type CalendarMeeting = {
+  id: string;
+  title: string;
+  clientId: string | null;
+  clientName: string | null;
+  startsAt: string;
+  endsAt: string | null;
+  meetingUrl: string | null;
+  notes: string;
+  status: "scheduled" | "completed" | "cancelled";
+  createdByName: string;
+  attendees: Array<{ userId: string; displayName: string }>;
+};
+type CalendarTeamMember = { id: string; displayName: string; role: Role };
+type CalendarData = {
+  clients: Array<{ id: string; name: string; enabled: boolean }>;
+  rules: CalendarRule[];
+  items: CalendarItem[];
+  meetings: CalendarMeeting[];
+  team: CalendarTeamMember[];
+  canManageMeetings: boolean;
+};
 const CALENDAR_STATUS_AR: Record<CalendarItem["status"], string> = { planned: "مجدول", ready: "جاهز", link_added: "بانتظار مراجعة العميل", viewed: "شاهده العميل", published: "تم النشر" };
 const WEEKDAYS_AR = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 
@@ -3301,7 +3402,7 @@ function MiniCalendarCard({ onOpen }: { onOpen: () => void }) {
   return (
     <article className="content-card mini-calendar-card">
       <header className="section-header">
-        <div><span className="eyebrow">Publishing overview</span><h2>Content calendar</h2></div>
+        <div><span className="eyebrow">Planning overview</span><h2>Calendar</h2></div>
         <button className="text-button" type="button" onClick={onOpen}>Open calendar <Icon name="arrow" size={15} /></button>
       </header>
       {loaded && !items.length ? <div className="mini-calendar-empty">No scheduled posts or reels this month.</div> : (
@@ -3324,7 +3425,7 @@ function MiniCalendarCard({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-function ContentCalendarPage({ user }: { user: User }) {
+function LegacyContentCalendarPage({ user }: { user: User }) {
   const [month, setMonth] = useState(todayInDamascus().slice(0, 7));
   const [data, setData] = useState<{ clients: Array<{ id: string; name: string; enabled: boolean }>; rules: CalendarRule[]; items: CalendarItem[] }>({ clients: [], rules: [], items: [] });
   const [selected, setSelected] = useState(""); const [busy, setBusy] = useState(false); const [error, setError] = useState("");
@@ -3339,6 +3440,257 @@ function ContentCalendarPage({ user }: { user: User }) {
   async function addLink() { if (!reviewItem || !reviewUrl.trim()) return; setBusy(true); try { await api("/api/calendar", { method: "PATCH", body: JSON.stringify({ action: "link", itemId: reviewItem.id, reviewUrl }) }); setReviewItem(null); setReviewUrl(""); setMessage("تم إرسال رابط المراجعة للعميل."); await load(); } catch (saveError) { setError((saveError as Error).message); } finally { setBusy(false); } }
   async function sendClientNotice() { if (!client) return; setBusy(true); try { await api("/api/admin/client-notifications", { method: "POST", body: JSON.stringify({ clientId: client.id, title: noticeTitle, message: noticeMessage }) }); setNoticeOpen(false); setNoticeTitle(""); setNoticeMessage(""); setMessage("تم إرسال الإشعار للعميل."); } catch (saveError) { setError((saveError as Error).message); } finally { setBusy(false); } }
   return <div className="page-stack"><PageHeading eyebrow="Content planning" title="Client calendars" copy="A real monthly view for publishing, review and delivery." action={<div className="calendar-month-controls"><button type="button" onClick={() => setMonth(shiftCalendarMonth(month, -1))} aria-label="Previous month">‹</button><input type="month" value={month} onChange={(event) => setMonth(event.target.value)} /><button type="button" onClick={() => setMonth(shiftCalendarMonth(month, 1))} aria-label="Next month">›</button></div>} />{error && <div className="form-error">{error}</div>}{message && <div className="form-success">{message}</div>}<div className="client-tabs">{data.clients.map((item) => <button key={item.id} className={item.id === client?.id ? "active" : ""} onClick={() => setSelected(item.id)}>{item.name}{item.enabled && <span />}</button>)}</div>{client && <>{user.role === "admin" && <div className="calendar-admin-actions"><button className="button button-secondary" type="button" onClick={() => setConfigOpen(true)}><Icon name="settings" size={16} /> Calendar settings</button><button className="button button-primary" type="button" onClick={() => setNoticeOpen(true)}><Icon name="bell" size={16} /> Notify client</button></div>}{!client.enabled ? <div className="content-card empty-state"><strong>Calendar is not enabled</strong><p>An admin can enable it and select publishing days.</p></div> : <section className="content-card calendar-board"><header className="calendar-toolbar"><div><span className="eyebrow">{client.name}</span><h2>{new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`))}</h2></div><div className="calendar-legend">{Object.entries(CALENDAR_STATUS_AR).map(([status, label]) => <span className={`calendar-legend-${status}`} key={status}><i />{label}</span>)}</div></header><div className="real-calendar-scroll"><div className="real-calendar"><div className="calendar-weekdays">{WEEKDAYS_AR.map((day) => <strong key={day}>{day}</strong>)}</div><div className="calendar-days">{cells.map((cell) => { const dayItems = items.filter((item) => item.date === cell.key); return <div className={`calendar-day ${!cell.inMonth ? "outside" : ""} ${cell.key === today ? "today" : ""}`} key={cell.key}><time>{cell.day}</time><div className="calendar-day-items">{dayItems.map((item) => <button type="button" className={`calendar-event calendar-event-${item.status}`} key={item.id} onClick={() => { if (['admin','account_manager'].includes(user.role) && ['ready','link_added','viewed'].includes(item.status)) { setReviewItem(item); setReviewUrl(item.reviewUrl ?? ""); } }}><b>{item.contentType === "reel" ? "ريل" : "منشور"}</b><span>{CALENDAR_STATUS_AR[item.status]}</span></button>)}</div></div>; })}</div></div></div></section>}</>}{configOpen && client && <div className="modal-backdrop" role="presentation"><section className="calendar-modal" role="dialog" aria-modal="true"><header><div><span className="eyebrow">Admin setup</span><h2>Publishing schedule</h2></div><button type="button" onClick={() => setConfigOpen(false)} aria-label="Close"><Icon name="close" /></button></header><label className="calendar-enable"><input type="checkbox" checked={client.enabled} onChange={(event) => setData((current) => ({ ...current, clients: current.clients.map((item) => item.id === client.id ? { ...item, enabled: event.target.checked } : item) }))} /> Enable calendar for {client.name}</label>{client.enabled && <div className="calendar-rule-grid">{WEEKDAYS_AR.map((day, weekday) => <div key={day}><strong>{day}</strong>{(["reel", "post"] as const).map((type) => <label key={type}><input type="checkbox" checked={rules.some((rule) => rule.weekday === weekday && rule.contentType === type)} onChange={() => toggleRule(weekday, type)} />{type === "reel" ? "ريل" : "منشور"}</label>)}</div>)}</div>}<button className="button button-primary" type="button" onClick={() => void saveConfig()} disabled={busy}>Save calendar</button></section></div>}{reviewItem && <div className="modal-backdrop"><section className="calendar-modal" role="dialog" aria-modal="true"><header><div><span className="eyebrow">{reviewItem.date}</span><h2>إرسال المحتوى للعميل</h2></div><button type="button" onClick={() => setReviewItem(null)} aria-label="Close"><Icon name="close" /></button></header><label>رابط المراجعة<input type="url" value={reviewUrl} onChange={(event) => setReviewUrl(event.target.value)} placeholder="https://..." autoFocus /></label><button className="button button-primary" type="button" disabled={busy || !reviewUrl.trim()} onClick={() => void addLink()}>إرسال للعميل</button></section></div>}{noticeOpen && client && <div className="modal-backdrop"><section className="calendar-modal" role="dialog" aria-modal="true"><header><div><span className="eyebrow">{client.name}</span><h2>إرسال إشعار للعميل</h2></div><button type="button" onClick={() => setNoticeOpen(false)} aria-label="Close"><Icon name="close" /></button></header><label>العنوان<input dir="rtl" value={noticeTitle} maxLength={100} onChange={(event) => setNoticeTitle(event.target.value)} /></label><label>الرسالة<textarea dir="rtl" rows={4} value={noticeMessage} maxLength={500} onChange={(event) => setNoticeMessage(event.target.value)} /></label><button className="button button-primary" type="button" disabled={busy || noticeTitle.trim().length < 2 || noticeMessage.trim().length < 2} onClick={() => void sendClientNotice()}>إرسال الإشعار</button></section></div>}</div>;
+}
+
+void LegacyContentCalendarPage;
+
+type MeetingFormState = {
+  id: string;
+  title: string;
+  clientId: string;
+  startsAt: string;
+  endsAt: string;
+  meetingUrl: string;
+  notes: string;
+  attendeeIds: string[];
+  status: CalendarMeeting["status"];
+};
+
+const MEETING_STATUS_AR: Record<CalendarMeeting["status"], string> = {
+  scheduled: "مجدول",
+  completed: "مكتمل",
+  cancelled: "ملغي",
+};
+
+function damascusDateKey(value: string) {
+  const parts = new Intl.DateTimeFormat("en", { timeZone: "Asia/Damascus", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(value));
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+function dateTimeInputValue(value?: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  const parts = new Intl.DateTimeFormat("en", { timeZone: "Asia/Damascus", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(date);
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
+}
+
+function emptyMeetingForm(date = todayInDamascus()): MeetingFormState {
+  return { id: "", title: "", clientId: "", startsAt: `${date}T10:00`, endsAt: `${date}T11:00`, meetingUrl: "", notes: "", attendeeIds: [], status: "scheduled" };
+}
+
+function ContentCalendarPage({ user }: { user: User }) {
+  const [month, setMonth] = useState(todayInDamascus().slice(0, 7));
+  const [data, setData] = useState<CalendarData>({ clients: [], rules: [], items: [], meetings: [], team: [], canManageMeetings: false });
+  const [clientFilter, setClientFilter] = useState("all");
+  const [kindFilter, setKindFilter] = useState<"all" | "content" | "meetings">("all");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [meetingForm, setMeetingForm] = useState<MeetingFormState | null>(null);
+  const [reviewItem, setReviewItem] = useState<CalendarItem | null>(null);
+  const [reviewUrl, setReviewUrl] = useState("");
+  const [configClientId, setConfigClientId] = useState<string | null>(null);
+  const [noticeClientId, setNoticeClientId] = useState<string | null>(null);
+  const [noticeTitle, setNoticeTitle] = useState("");
+  const [noticeMessage, setNoticeMessage] = useState("");
+
+  const load = useCallback(async () => {
+    setBusy(true);
+    setError("");
+    try {
+      setData(await api<CalendarData>(`/api/calendar?month=${month}`));
+    } catch (loadError) {
+      setError((loadError as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }, [month]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const cells = monthCells(month);
+  const today = todayInDamascus();
+  const selectedClient = data.clients.find((client) => client.id === clientFilter) ?? null;
+  const configClient = data.clients.find((client) => client.id === configClientId) ?? null;
+  const noticeClient = data.clients.find((client) => client.id === noticeClientId) ?? null;
+  const visibleItems = data.items.filter((item) => kindFilter !== "meetings" && (clientFilter === "all" || item.clientId === clientFilter));
+  const visibleMeetings = data.meetings.filter((meeting) => kindFilter !== "content" && (clientFilter === "all" || !meeting.clientId || meeting.clientId === clientFilter));
+  const activeCount = visibleItems.length + visibleMeetings.filter((meeting) => meeting.status !== "cancelled").length;
+
+  function openMeeting(meeting?: CalendarMeeting, date?: string) {
+    if (meeting) {
+      setMeetingForm({ id: meeting.id, title: meeting.title, clientId: meeting.clientId ?? "", startsAt: dateTimeInputValue(meeting.startsAt), endsAt: dateTimeInputValue(meeting.endsAt), meetingUrl: meeting.meetingUrl ?? "", notes: meeting.notes, attendeeIds: meeting.attendees.map((item) => item.userId), status: meeting.status });
+      return;
+    }
+    setMeetingForm(emptyMeetingForm(date));
+  }
+
+  function toggleAttendee(userId: string) {
+    setMeetingForm((current) => current ? { ...current, attendeeIds: current.attendeeIds.includes(userId) ? current.attendeeIds.filter((id) => id !== userId) : [...current.attendeeIds, userId] } : current);
+  }
+
+  function toggleRule(weekday: number, contentType: "reel" | "post") {
+    if (!configClient) return;
+    setData((current) => ({
+      ...current,
+      rules: current.rules.some((rule) => rule.clientId === configClient.id && rule.weekday === weekday && rule.contentType === contentType)
+        ? current.rules.filter((rule) => !(rule.clientId === configClient.id && rule.weekday === weekday && rule.contentType === contentType))
+        : [...current.rules, { clientId: configClient.id, weekday, contentType }],
+    }));
+  }
+
+  async function saveMeeting() {
+    if (!meetingForm) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/calendar", { method: "PATCH", body: JSON.stringify({ action: "meeting_save", meetingId: meetingForm.id || undefined, title: meetingForm.title, clientId: meetingForm.clientId || null, startsAt: new Date(meetingForm.startsAt).toISOString(), endsAt: meetingForm.endsAt ? new Date(meetingForm.endsAt).toISOString() : null, meetingUrl: meetingForm.meetingUrl, notes: meetingForm.notes, attendeeIds: meetingForm.attendeeIds }) });
+      setMeetingForm(null);
+      setMessage(meetingForm.id ? "Meeting updated." : "Meeting scheduled and attendees notified.");
+      await load();
+    } catch (saveError) {
+      setError((saveError as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateMeetingStatus(status: CalendarMeeting["status"]) {
+    if (!meetingForm?.id) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/calendar", { method: "PATCH", body: JSON.stringify({ action: "meeting_status", meetingId: meetingForm.id, status }) });
+      setMeetingForm(null);
+      setMessage(`Meeting marked ${status}.`);
+      await load();
+    } catch (saveError) {
+      setError((saveError as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveConfig() {
+    if (!configClient) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/calendar", { method: "PATCH", body: JSON.stringify({ action: "configure", clientId: configClient.id, enabled: configClient.enabled, rules: data.rules.filter((rule) => rule.clientId === configClient.id) }) });
+      setConfigClientId(null);
+      setMessage("Client calendar settings saved.");
+      await load();
+    } catch (saveError) {
+      setError((saveError as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addReviewLink() {
+    if (!reviewItem || !reviewUrl.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/calendar", { method: "PATCH", body: JSON.stringify({ action: "link", itemId: reviewItem.id, reviewUrl }) });
+      setReviewItem(null);
+      setReviewUrl("");
+      setMessage("تم إرسال رابط المراجعة للعميل.");
+      await load();
+    } catch (saveError) {
+      setError((saveError as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendClientNotice() {
+    if (!noticeClient) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/admin/client-notifications", { method: "POST", body: JSON.stringify({ clientId: noticeClient.id, title: noticeTitle, message: noticeMessage }) });
+      setNoticeClientId(null);
+      setNoticeTitle("");
+      setNoticeMessage("");
+      setMessage("تم إرسال الإشعار للعميل.");
+    } catch (saveError) {
+      setError((saveError as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="page-stack unified-calendar-page">
+      <PageHeading
+        eyebrow="Team planning"
+        title="Calendar"
+        copy="Content schedules and team meetings in one shared monthly view."
+        action={<div className="calendar-month-controls"><button type="button" onClick={() => setMonth(shiftCalendarMonth(month, -1))} aria-label="Previous month">‹</button><input type="month" value={month} onChange={(event) => setMonth(event.target.value)} /><button type="button" onClick={() => setMonth(shiftCalendarMonth(month, 1))} aria-label="Next month">›</button></div>}
+      />
+      {error && <div className="form-error">{error}</div>}
+      {message && <div className="form-success">{message}</div>}
+
+      <section className="content-card calendar-control-panel">
+        <div className="calendar-filter-group" aria-label="Calendar filters">
+          {(["all", "content", "meetings"] as const).map((kind) => <button key={kind} type="button" className={kindFilter === kind ? "active" : ""} onClick={() => setKindFilter(kind)}>{kind === "all" ? "All" : kind === "content" ? "Content" : "Meetings"}</button>)}
+        </div>
+        <label className="calendar-client-filter"><span>Client</span><select value={clientFilter} onChange={(event) => setClientFilter(event.target.value)}><option value="all">All clients</option>{data.clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}</select></label>
+        <div className="calendar-primary-actions">
+          {user.role === "admin" && selectedClient && <><button className="button button-secondary" type="button" onClick={() => setConfigClientId(selectedClient.id)}><Icon name="settings" size={16} /> Schedule</button><button className="button button-secondary" type="button" onClick={() => setNoticeClientId(selectedClient.id)}><Icon name="bell" size={16} /> Notify client</button></>}
+          {data.canManageMeetings && <button className="button button-primary" type="button" onClick={() => openMeeting()}><span aria-hidden="true">＋</span> New meeting</button>}
+        </div>
+      </section>
+
+      <section className="content-card calendar-board unified-calendar-board">
+        <header className="calendar-toolbar">
+          <div><span className="eyebrow">{activeCount} calendar entries</span><h2>{new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`))}</h2></div>
+          <div className="calendar-legend"><span className="calendar-legend-ready"><i />جاهز</span><span className="calendar-legend-published"><i />تم النشر</span><span className="calendar-legend-meeting"><i />اجتماع</span><span className="calendar-legend-completed"><i />مكتمل</span></div>
+        </header>
+        <div className="real-calendar-scroll">
+          <div className="real-calendar">
+            <div className="calendar-weekdays">{WEEKDAYS_AR.map((day) => <strong key={day}>{day}</strong>)}</div>
+            <div className="calendar-days">
+              {cells.map((cell) => {
+                const dayItems = visibleItems.filter((item) => item.date === cell.key);
+                const dayMeetings = visibleMeetings.filter((meeting) => damascusDateKey(meeting.startsAt) === cell.key);
+                return <div className={`calendar-day ${!cell.inMonth ? "outside" : ""} ${cell.key === today ? "today" : ""}`} key={cell.key}>
+                  <div className="calendar-day-heading"><time>{cell.day}</time>{data.canManageMeetings && cell.inMonth && <button type="button" onClick={() => openMeeting(undefined, cell.key)} aria-label={`Add meeting on ${cell.key}`}>＋</button>}</div>
+                  <div className="calendar-day-items">
+                    {dayMeetings.map((meeting) => <button type="button" className={`calendar-event calendar-meeting-event calendar-meeting-${meeting.status}`} key={`meeting-${meeting.id}`} onClick={() => openMeeting(meeting)}><span className="calendar-event-time">{new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Damascus", hour: "2-digit", minute: "2-digit" }).format(new Date(meeting.startsAt))}</span><b>{meeting.title}</b><small>{MEETING_STATUS_AR[meeting.status]}</small></button>)}
+                    {dayItems.map((item) => <button type="button" className={`calendar-event calendar-event-${item.status}`} key={`content-${item.id}`} onClick={() => { if (["admin", "account_manager", "task_manager"].includes(user.role) && ["ready", "link_added", "viewed"].includes(item.status)) { setReviewItem(item); setReviewUrl(item.reviewUrl ?? ""); } }}><b>{item.contentType === "reel" ? "ريل" : "منشور"}</b><span>{item.clientName}</span><small>{CALENDAR_STATUS_AR[item.status]}</small></button>)}
+                  </div>
+                </div>;
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {meetingForm && <div className="modal-backdrop"><section className="calendar-modal meeting-modal" role="dialog" aria-modal="true"><header><div><span className="eyebrow">{meetingForm.id ? "Meeting details" : "New calendar entry"}</span><h2>{meetingForm.id ? meetingForm.title : "Schedule a meeting"}</h2></div><button type="button" onClick={() => setMeetingForm(null)} aria-label="Close"><Icon name="close" /></button></header>
+        <div className="meeting-form-grid">
+          <label className="meeting-field-wide">Title<input value={meetingForm.title} maxLength={140} disabled={!data.canManageMeetings} onChange={(event) => setMeetingForm({ ...meetingForm, title: event.target.value })} /></label>
+          <label>Starts<input type="datetime-local" value={meetingForm.startsAt} disabled={!data.canManageMeetings} onChange={(event) => setMeetingForm({ ...meetingForm, startsAt: event.target.value })} /></label>
+          <label>Ends<input type="datetime-local" value={meetingForm.endsAt} disabled={!data.canManageMeetings} onChange={(event) => setMeetingForm({ ...meetingForm, endsAt: event.target.value })} /></label>
+          <label>Client<select value={meetingForm.clientId} disabled={!data.canManageMeetings} onChange={(event) => setMeetingForm({ ...meetingForm, clientId: event.target.value })}><option value="">Internal / no client</option>{data.clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}</select></label>
+          <label>Meeting link<input type="url" value={meetingForm.meetingUrl} disabled={!data.canManageMeetings} placeholder="https://..." onChange={(event) => setMeetingForm({ ...meetingForm, meetingUrl: event.target.value })} /></label>
+          <label className="meeting-field-wide">Notes<textarea rows={3} value={meetingForm.notes} disabled={!data.canManageMeetings} maxLength={2000} onChange={(event) => setMeetingForm({ ...meetingForm, notes: event.target.value })} /></label>
+        </div>
+        {data.canManageMeetings ? <fieldset className="meeting-attendees"><legend>Attendees</legend><div>{data.team.map((member) => <label key={member.id}><input type="checkbox" checked={meetingForm.attendeeIds.includes(member.id)} onChange={() => toggleAttendee(member.id)} /><span><strong>{member.displayName}</strong><small>{member.role.replaceAll("_", " ")}</small></span></label>)}</div></fieldset> : <div className="meeting-attendee-summary"><span className="eyebrow">Attendees</span><p>{data.meetings.find((meeting) => meeting.id === meetingForm.id)?.attendees.map((item) => item.displayName).join(", ")}</p></div>}
+        {meetingForm.meetingUrl && <a className="button button-secondary meeting-open-link" href={meetingForm.meetingUrl} target="_blank" rel="noreferrer">Open meeting link <Icon name="arrow" size={15} /></a>}
+        {data.canManageMeetings && <footer className="meeting-modal-actions">{meetingForm.id && <div><button type="button" className="button button-secondary" disabled={busy || meetingForm.status === "scheduled"} onClick={() => void updateMeetingStatus("scheduled")}>Restore</button><button type="button" className="button button-secondary" disabled={busy || meetingForm.status === "completed"} onClick={() => void updateMeetingStatus("completed")}>Complete</button><button type="button" className="button button-danger" disabled={busy || meetingForm.status === "cancelled"} onClick={() => void updateMeetingStatus("cancelled")}>Cancel</button></div>}<button type="button" className="button button-primary" disabled={busy || !meetingForm.title.trim() || !meetingForm.startsAt || !meetingForm.attendeeIds.length} onClick={() => void saveMeeting()}>{meetingForm.id ? "Save changes" : "Schedule meeting"}</button></footer>}
+      </section></div>}
+
+      {configClient && <div className="modal-backdrop"><section className="calendar-modal" role="dialog" aria-modal="true"><header><div><span className="eyebrow">Client schedule</span><h2>{configClient.name}</h2></div><button type="button" onClick={() => setConfigClientId(null)} aria-label="Close"><Icon name="close" /></button></header><label className="calendar-enable"><input type="checkbox" checked={configClient.enabled} onChange={(event) => setData((current) => ({ ...current, clients: current.clients.map((item) => item.id === configClient.id ? { ...item, enabled: event.target.checked } : item) }))} /> Enable publishing calendar</label>{configClient.enabled && <div className="calendar-rule-grid">{WEEKDAYS_AR.map((day, weekday) => <div key={day}><strong>{day}</strong>{(["reel", "post"] as const).map((type) => <label key={type}><input type="checkbox" checked={data.rules.some((rule) => rule.clientId === configClient.id && rule.weekday === weekday && rule.contentType === type)} onChange={() => toggleRule(weekday, type)} />{type === "reel" ? "ريل" : "منشور"}</label>)}</div>)}</div>}<button className="button button-primary" type="button" onClick={() => void saveConfig()} disabled={busy}>Save schedule</button></section></div>}
+
+      {reviewItem && <div className="modal-backdrop"><section className="calendar-modal" role="dialog" aria-modal="true"><header><div><span className="eyebrow">{reviewItem.date}</span><h2>إرسال المحتوى للعميل</h2></div><button type="button" onClick={() => setReviewItem(null)} aria-label="Close"><Icon name="close" /></button></header><label>رابط المراجعة<input type="url" value={reviewUrl} onChange={(event) => setReviewUrl(event.target.value)} placeholder="https://..." autoFocus /></label><button className="button button-primary" type="button" disabled={busy || !reviewUrl.trim()} onClick={() => void addReviewLink()}>إرسال للعميل</button></section></div>}
+
+      {noticeClient && <div className="modal-backdrop"><section className="calendar-modal" role="dialog" aria-modal="true"><header><div><span className="eyebrow">{noticeClient.name}</span><h2>إرسال إشعار للعميل</h2></div><button type="button" onClick={() => setNoticeClientId(null)} aria-label="Close"><Icon name="close" /></button></header><label>العنوان<input dir="rtl" value={noticeTitle} maxLength={100} onChange={(event) => setNoticeTitle(event.target.value)} /></label><label>الرسالة<textarea dir="rtl" rows={4} value={noticeMessage} maxLength={500} onChange={(event) => setNoticeMessage(event.target.value)} /></label><button className="button button-primary" type="button" disabled={busy || noticeTitle.trim().length < 2 || noticeMessage.trim().length < 2} onClick={() => void sendClientNotice()}>إرسال الإشعار</button></section></div>}
+    </div>
+  );
 }
 
 function MonthlyReportPanel() {
@@ -3731,7 +4083,7 @@ function SessionsPage({
   sessions: SessionItem[];
   onChanged: () => Promise<void>;
 }) {
-  const canManage = user.role === "admin" || user.role === "account_manager";
+  const canManage = user.role === "admin" || user.role === "account_manager" || user.role === "task_manager";
   const [clientId, setClientId] = useState(clients[0]?.id ?? "");
   const [scheduledAt, setScheduledAt] = useState("");
   const [notes, setNotes] = useState("");
@@ -4039,6 +4391,8 @@ type TeamProfileForm = {
   username: string;
   displayName: string;
   phone: string;
+  email: string;
+  emailNotificationsEnabled: boolean;
   role: Role;
   password: string;
 };
@@ -4047,6 +4401,8 @@ const EMPTY_TEAM_PROFILE: TeamProfileForm = {
   username: "",
   displayName: "",
   phone: "",
+  email: "",
+  emailNotificationsEnabled: true,
   role: "editor",
   password: "",
 };
@@ -4058,6 +4414,7 @@ const ROLE_ACCESS_COPY: Record<Role, string> = {
   account_manager: "Publishes content, creates drafts and manages sessions",
   content_creator: "Handles client meetings, content drafts and session attendance",
   content_manager: "Publishes reels, posts and stories",
+  task_manager: "Manages accounts, tickets, meetings and delivery",
 };
 
 function normalizeTeamUsername(value: string) {
@@ -4090,6 +4447,9 @@ function validateTeamProfile(
   if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
     return "Enter a valid phone number, including the country code.";
   }
+  if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+    return "Enter a valid email address or leave it blank.";
+  }
   if ((!editingId || form.password) && form.password.length < 10) {
     return "Password must contain at least 10 characters.";
   }
@@ -4103,6 +4463,20 @@ function validateTeamProfile(
     return "Password must include a number.";
   }
   return "";
+}
+
+type EmailDeliverySummary = {
+  configured: boolean;
+  counts: Record<string, number>;
+  deliveries: Array<{ id: string; recipientEmail: string; recipientName: string | null; subject: string; status: "pending" | "sent" | "failed"; attempts: number; error: string | null; sentAt: string | null; createdAt: string }>;
+};
+
+function EmailDeliveryPanel() {
+  const [summary, setSummary] = useState<EmailDeliverySummary | null>(null);
+  const [open, setOpen] = useState(false);
+  const load = useCallback(() => api<EmailDeliverySummary>("/api/admin/email-deliveries").then(setSummary).catch(() => undefined), []);
+  useEffect(() => { void load(); }, [load]);
+  return <section className="content-card email-delivery-panel"><button type="button" className="email-delivery-summary" onClick={() => setOpen((value) => !value)} aria-expanded={open}><span className={`email-delivery-indicator ${summary?.configured ? "ready" : "needs-config"}`}><Icon name="send" size={17} /></span><span><strong>Email delivery</strong><small>{summary?.configured ? `${summary.counts.sent ?? 0} sent · ${summary.counts.pending ?? 0} queued${summary.counts.failed ? ` · ${summary.counts.failed} failed` : ""}` : "Add SMTP settings on the production server"}</small></span><em>{open ? "Hide log" : "View log"}</em></button>{open && <div className="email-delivery-log">{summary?.deliveries.length ? summary.deliveries.slice(0, 10).map((delivery) => <article key={delivery.id}><i className={delivery.status} /><span><strong>{delivery.recipientName || delivery.recipientEmail}</strong><small>{delivery.subject}</small>{delivery.error && <small className="email-delivery-error">{delivery.error}</small>}</span><em>{delivery.status}</em></article>) : <p>No email deliveries have been queued yet.</p>}<button className="text-button" type="button" onClick={() => void load()}><Icon name="refresh" size={14} /> Refresh log</button></div>}</section>;
 }
 
 function TeamPage({
@@ -4124,6 +4498,7 @@ function TeamPage({
   const [notificationTitleAr, setNotificationTitleAr] = useState("");
   const [notificationMessageAr, setNotificationMessageAr] = useState("");
   const [notificationBusy, setNotificationBusy] = useState(false);
+  const [emailTestBusy, setEmailTestBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -4177,6 +4552,8 @@ function TeamPage({
       username: selected.username,
       displayName: selected.displayName,
       phone: selected.phone,
+      email: selected.email ?? "",
+      emailNotificationsEnabled: selected.emailNotificationsEnabled !== false,
       role: selected.role,
       password: "",
     });
@@ -4213,6 +4590,8 @@ function TeamPage({
       username: normalizeTeamUsername(profile.username),
       displayName: profile.displayName.trim(),
       phone: profile.phone.trim().replace(/[\s().-]/g, ""),
+      email: profile.email.trim().toLowerCase(),
+      emailNotificationsEnabled: profile.emailNotificationsEnabled,
       role: profile.role,
       ...(profile.password ? { password: profile.password } : {}),
       ...(profileMode === "create" ? { isActive: true } : {}),
@@ -4236,6 +4615,21 @@ function TeamPage({
       setError((userError as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function sendTestEmailToSelected() {
+    if (!selected?.email) return;
+    setEmailTestBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await api("/api/admin/email-test", { method: "POST", body: JSON.stringify({ userId: Number(selected.id) }) });
+      setMessage(`Test email sent to ${selected.email}.`);
+    } catch (testError) {
+      setError((testError as Error).message);
+    } finally {
+      setEmailTestBusy(false);
     }
   }
 
@@ -4342,6 +4736,8 @@ function TeamPage({
         </div>
       </section>
 
+      <EmailDeliveryPanel />
+
       {message && <div className="form-success team-page-message">{message}</div>}
       {error && !profileMode && !confirmDeactivate && !notificationOpen && (
         <div className="form-error team-page-message">{error}</div>
@@ -4442,6 +4838,11 @@ function TeamPage({
                 <strong>{selected.phone}</strong>
               </div>
               <div>
+                <small>Email notifications</small>
+                <strong>{selected.email || "No email configured"}</strong>
+                {selected.email && <p>{selected.emailNotificationsEnabled === false ? "Delivery paused" : "Important alerts enabled"}</p>}
+              </div>
+              <div>
                 <small>Sign-in password</small>
                 <strong>
                   {selected.hasPassword === false
@@ -4451,6 +4852,7 @@ function TeamPage({
               </div>
             </div>
             <div className="profile-actions">
+              {selected.email && <button type="button" className="button button-soft button-wide" onClick={() => void sendTestEmailToSelected()} disabled={emailTestBusy || selected.isActive === false}><Icon name="send" size={16} /> {emailTestBusy ? "Sending test…" : "Test email"}</button>}
               <button
                 type="button"
                 className="button button-soft button-wide"
@@ -4577,6 +4979,31 @@ function TeamPage({
                       placeholder="+963…"
                       autoComplete="tel"
                       required
+                    />
+                  </label>
+                </div>
+                <div className="field-grid team-email-fields">
+                  <label>
+                    Email address
+                    <input
+                      type="email"
+                      value={profile.email}
+                      onChange={(event) => updateProfileField("email", event.target.value)}
+                      placeholder="employee@example.com"
+                      autoComplete="email"
+                    />
+                    <small>Optional. Used only for important OZMO alerts.</small>
+                  </label>
+                  <label className="toggle-row">
+                    <span>
+                      <strong>Email notifications</strong>
+                      <small>{profile.email ? "Send important alerts to this address." : "Add an email address to enable delivery."}</small>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={profile.emailNotificationsEnabled}
+                      disabled={!profile.email.trim()}
+                      onChange={(event) => updateProfileField("emailNotificationsEnabled", event.target.checked)}
                     />
                   </label>
                 </div>
@@ -5955,7 +6382,7 @@ function AppShell({
   const [mobileNav, setMobileNav] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const isAdmin = user.role === "admin";
-  const canManageTickets = isAdmin || user.role === "account_manager";
+  const canManageTickets = isAdmin || user.role === "account_manager" || user.role === "task_manager";
   const clientGroupStorageKey = `ozmo-sidebar-client-${isAdmin ? "admin" : "staff"}`;
   const ticketGroupStorageKey = `ozmo-sidebar-tickets-${isAdmin ? "admin" : "account-manager"}`;
   const [clientNavOpen, setClientNavOpen] = useState(() => {
@@ -5977,7 +6404,7 @@ function AppShell({
     : [
         ["home", "Today’s report", "home"],
         ["history", "My history", "history"],
-        ...(user.role === "account_manager"
+        ...(user.role === "account_manager" || user.role === "task_manager"
           ? []
           : ([["tickets_mine", "My tickets", "ticket"]] as NavItem[])),
       ];
@@ -5989,16 +6416,16 @@ function AppShell({
     ? [
         ["clients", "Clients", "clients"],
         ["inventory", "Inventory", "box"],
-        ["calendar", "Content calendar", "calendar"],
+        ["calendar", "Calendar", "calendar"],
         ["sessions", "Sessions", "calendar"],
       ]
     : [
         ["clients", "Client briefs", "clients"],
         ["inventory", "Inventory", "box"],
-        ...(user.role === "account_manager" || user.role === "editor" || user.role === "content_manager"
+        ...(user.role === "account_manager" || user.role === "task_manager" || user.role === "editor" || user.role === "content_manager"
           ? ([["sessions", "Sessions", "calendar"]] as NavItem[])
           : []),
-        ["calendar", "Content calendar", "calendar"],
+        ["calendar", "Calendar", "calendar"],
       ];
   const managementNav: NavItem[] = isAdmin
     ? [
@@ -6497,7 +6924,7 @@ export default function OzmoApp() {
           <InventoryPage
             clients={clients}
             onChanged={loadData}
-            canAdjust={user.role === "account_manager" || user.role === "content_manager"}
+            canAdjust={user.role === "account_manager" || user.role === "task_manager" || user.role === "content_manager"}
             reelsOnly={false}
           />
         );

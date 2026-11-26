@@ -69,6 +69,16 @@ type TaskRow = {
   is_correction: number;
 };
 
+type TicketActivityRow = {
+  id: number;
+  ticket_id: number;
+  ticket_title: string;
+  event_type: string;
+  detail: string;
+  checkpoint_label: string | null;
+  created_at: string;
+};
+
 const OTHER_CLIENT_ID = "__other__";
 const AGENCY_ACTIONS = new Set([
   "competitor_analysis",
@@ -104,6 +114,28 @@ export async function GET(request: Request) {
       .bind(user.id, reportDate)
       .first<ReportRow>();
 
+    const ticketActivityResult = await database.prepare(
+      `SELECT te.id,te.ticket_id,t.title AS ticket_title,te.event_type,te.detail,
+              cp.label AS checkpoint_label,te.created_at
+       FROM ticket_events te
+       JOIN tickets t ON t.id=te.ticket_id
+       LEFT JOIN ticket_checkpoints cp
+         ON te.event_type IN ('checkpoint_completed','checkpoint_reopened')
+        AND cp.id=CAST(te.detail AS INTEGER)
+       WHERE te.actor_user_id=? AND te.occurred_on=?
+         AND te.event_type IN ('status_changed','checkpoint_completed','checkpoint_reopened','ticket_missed')
+       ORDER BY te.created_at,te.id`,
+    ).bind(user.id, reportDate).all<TicketActivityRow>();
+    const ticketActivity = ticketActivityResult.results.map((item) => ({
+      id: String(item.id),
+      ticketId: String(item.ticket_id),
+      ticketTitle: item.ticket_title,
+      eventType: item.event_type,
+      detail: item.detail,
+      checkpointLabel: item.checkpoint_label,
+      createdAt: item.created_at,
+    }));
+
     if (!report) {
       return Response.json({
         report: {
@@ -115,6 +147,7 @@ export async function GET(request: Request) {
           canCorrect: false,
           ...reportWindow,
           tasks: [],
+          ticketActivity,
         },
       });
     }
@@ -187,6 +220,7 @@ export async function GET(request: Request) {
           createdAt: task.created_at,
           isCorrection: Boolean(task.is_correction),
         })),
+        ticketActivity,
       },
     });
   } catch (error) {
@@ -739,7 +773,7 @@ function reportWindowMessage(
 
 async function normalizeTasks(
   rawTasks: RawTask[],
-  role: "editor" | "designer" | "account_manager" | "content_creator" | "content_manager",
+  role: "editor" | "designer" | "account_manager" | "content_creator" | "content_manager" | "task_manager",
   clients: Map<number, ClientRow>,
   database: D1Database,
 ): Promise<NormalizedTask[]> {
@@ -748,6 +782,11 @@ async function normalizeTasks(
     designer: ["post_new", "story_new", "post_revision", "other"],
     content_creator: ["meeting", "draft_created", "session_attended"],
     content_manager: ["publish_reel", "publish_post", "publish_story"],
+    task_manager: [
+      "publish_reel", "publish_post", "publish_story", "draft_created", "meeting",
+      "session_scheduled", "session_completed", "session_cancelled", "session_missed",
+      "competitor_analysis", "agency_report", "agency_observation", "other",
+    ],
     account_manager: [
       "publish_reel",
       "publish_post",
@@ -775,7 +814,7 @@ async function normalizeTasks(
       );
     }
     const isAgencyAction =
-      role === "account_manager" && AGENCY_ACTIONS.has(actionType);
+      ["account_manager", "task_manager"].includes(role) && AGENCY_ACTIONS.has(actionType);
     const isOtherClient = raw.clientId === OTHER_CLIENT_ID;
     if (isOtherClient && actionType !== "other") {
       throw new AuthError(

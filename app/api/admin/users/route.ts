@@ -14,6 +14,8 @@ type UserRow = {
   username: string;
   display_name: string;
   phone: string;
+  email: string | null;
+  email_notifications_enabled: number;
   role: UserRole;
   is_active: number;
   must_change_password: number;
@@ -28,6 +30,8 @@ type UserCreateBody = {
   username?: unknown;
   displayName?: unknown;
   phone?: unknown;
+  email?: unknown;
+  emailNotificationsEnabled?: unknown;
   role?: unknown;
   password?: unknown;
   isActive?: unknown;
@@ -38,6 +42,8 @@ type UserPatchBody = {
   username?: unknown;
   displayName?: unknown;
   phone?: unknown;
+  email?: unknown;
+  emailNotificationsEnabled?: unknown;
   role?: unknown;
   password?: unknown;
   isActive?: unknown;
@@ -48,7 +54,7 @@ type CountRow = { count: number };
 type IdRow = { id: number };
 
 const USER_SELECT = `SELECT
-  id,username,display_name,phone,role,is_active,must_change_password,
+  id,username,display_name,phone,email,email_notifications_enabled,role,is_active,must_change_password,
   tutorial_completed,password_hash,last_login_at,created_at,updated_at
  FROM users`;
 
@@ -77,6 +83,7 @@ export async function POST(request: Request) {
     const username = parseUsername(body.username);
     const displayName = parseDisplayName(body.displayName);
     const phone = parsePhone(body.phone);
+    const email = parseOptionalEmail(body.email);
     const role = parseRole(body.role);
     const password = parsePassword(body.password);
     const isActive =
@@ -84,22 +91,25 @@ export async function POST(request: Request) {
 
     const database = getD1();
     await ensureUniqueIdentity(database, username, phone);
+    if (email) await ensureUniqueEmail(database, email);
 
     let created: IdRow | null;
     try {
       created = await database
         .prepare(
           `INSERT INTO users (
-             username,display_name,phone,role,password_hash,is_active,
+             username,display_name,phone,email,email_notifications_enabled,role,password_hash,is_active,
              must_change_password,tutorial_completed
            )
-           VALUES (?,?,?,?,?,?,0,0)
+           VALUES (?,?,?,?,?,?,?,?,0,0)
            RETURNING id`,
         )
         .bind(
           username,
           displayName,
           phone,
+          email,
+          body.emailNotificationsEnabled === false ? 0 : 1,
           role,
           await hashPassword(password),
           isActive ? 1 : 0,
@@ -187,6 +197,25 @@ export async function PATCH(request: Request) {
       if (nextPhone !== target.phone) {
         updates.push("phone = ?");
         values.push(nextPhone);
+      }
+    }
+
+    if (body.email !== undefined) {
+      const email = parseOptionalEmail(body.email);
+      if (email !== target.email) {
+        if (email) await ensureUniqueEmail(database, email, target.id);
+        updates.push("email = ?");
+        values.push(email);
+      }
+    }
+
+    if (body.emailNotificationsEnabled !== undefined) {
+      if (typeof body.emailNotificationsEnabled !== "boolean") {
+        throw new AuthError(400, "INVALID_EMAIL_PREFERENCE", "Email notification preference must be true or false.");
+      }
+      if (body.emailNotificationsEnabled !== Boolean(target.email_notifications_enabled)) {
+        updates.push("email_notifications_enabled = ?");
+        values.push(body.emailNotificationsEnabled ? 1 : 0);
       }
     }
 
@@ -406,6 +435,16 @@ function parsePhone(value: unknown): string {
   return phone;
 }
 
+function parseOptionalEmail(value: unknown): string | null {
+  if (value == null || value === "") return null;
+  if (typeof value !== "string") throw new AuthError(400, "INVALID_EMAIL", "Email address must be text.");
+  const email = value.trim().toLowerCase();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new AuthError(400, "INVALID_EMAIL", "Enter a valid email address.");
+  }
+  return email;
+}
+
 function parseRole(value: unknown): UserRole {
   if (
     typeof value !== "string" ||
@@ -483,6 +522,13 @@ async function ensureUniqueIdentity(
   );
 }
 
+async function ensureUniqueEmail(database: D1Database, email: string, excludingUserId?: number) {
+  const exclusion = excludingUserId === undefined ? "" : " AND id <> ?";
+  const bindings = excludingUserId === undefined ? [email] : [email, excludingUserId];
+  const conflict = await database.prepare(`SELECT id FROM users WHERE LOWER(email)=?${exclusion} LIMIT 1`).bind(...bindings).first();
+  if (conflict) throw new AuthError(409, "EMAIL_EXISTS", "That email address is already assigned to another team member.");
+}
+
 async function assertAnotherActiveAdmin(
   database: D1Database,
   excludingUserId: number,
@@ -523,6 +569,9 @@ function throwIdentityConflict(error: unknown): never {
       "That phone number is already in use.",
     );
   }
+  if (message.includes("users.email") || message.includes("email_nocase")) {
+    throw new AuthError(409, "EMAIL_EXISTS", "That email address is already assigned to another team member.");
+  }
   throw error;
 }
 
@@ -542,6 +591,8 @@ function publicUser(row: UserRow) {
     username: row.username,
     displayName: row.display_name,
     phone: row.phone,
+    email: row.email,
+    emailNotificationsEnabled: Boolean(row.email_notifications_enabled),
     role: row.role,
     isActive: Boolean(row.is_active),
     mustChangePassword: Boolean(row.must_change_password),

@@ -109,7 +109,9 @@ async function initializeDatabase(): Promise<void> {
       username TEXT NOT NULL UNIQUE,
       display_name TEXT NOT NULL,
       phone TEXT NOT NULL UNIQUE,
-      role TEXT NOT NULL CHECK (role IN ('admin','editor','designer','account_manager','content_creator','content_manager')),
+      email TEXT,
+      email_notifications_enabled INTEGER NOT NULL DEFAULT 1,
+      role TEXT NOT NULL CHECK (role IN ('admin','editor','designer','account_manager','content_creator','content_manager','task_manager')),
       password_hash TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
       must_change_password INTEGER NOT NULL DEFAULT 0,
@@ -238,6 +240,27 @@ async function initializeDatabase(): Promise<void> {
       generation INTEGER NOT NULL DEFAULT 0,
       last_value INTEGER,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS email_deliveries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      notification_id INTEGER REFERENCES notifications(id) ON DELETE CASCADE,
+      user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      recipient_email TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      title_ar TEXT NOT NULL DEFAULT '',
+      message_en TEXT NOT NULL,
+      message_ar TEXT NOT NULL DEFAULT '',
+      action_url TEXT,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','failed')),
+      attempt_count INTEGER NOT NULL DEFAULT 0,
+      next_attempt_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      provider_message_id TEXT,
+      last_error TEXT,
+      sent_at TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (notification_id)
     )`,
     `CREATE TABLE IF NOT EXISTS push_subscriptions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -401,7 +424,7 @@ async function initializeDatabase(): Promise<void> {
       description TEXT NOT NULL DEFAULT '',
       assigned_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
       client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
-      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','in_progress','completed')),
+      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','in_progress','completed','missed')),
       priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('normal','high','very_high')),
       due_at TEXT,
       scheduled_at TEXT,
@@ -438,7 +461,26 @@ async function initializeDatabase(): Promise<void> {
       actor_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
       event_type TEXT NOT NULL,
       detail TEXT NOT NULL DEFAULT '',
+      occurred_on TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS calendar_meetings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+      starts_at TEXT NOT NULL,
+      ends_at TEXT,
+      meeting_url TEXT,
+      notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled','completed','cancelled')),
+      created_by_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS calendar_meeting_attendees (
+      meeting_id INTEGER NOT NULL REFERENCES calendar_meetings(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      PRIMARY KEY (meeting_id,user_id)
     )`,
     `CREATE TABLE IF NOT EXISTS ticket_comments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -467,6 +509,7 @@ async function initializeDatabase(): Promise<void> {
     "CREATE INDEX IF NOT EXISTS notifications_dedupe_idx ON notifications(dedupe_key)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_recipient_dedupe ON notifications(recipient_user_id,dedupe_key)",
     "CREATE INDEX IF NOT EXISTS notifications_due_idx ON notifications(due_at,status)",
+    "CREATE INDEX IF NOT EXISTS email_deliveries_pending_idx ON email_deliveries(status,next_attempt_at)",
     "CREATE INDEX IF NOT EXISTS missing_report_days_date_idx ON missing_report_days(report_date)",
     "CREATE INDEX IF NOT EXISTS report_penalties_user_created_idx ON report_penalties(user_id,created_at)",
     "CREATE INDEX IF NOT EXISTS push_subscriptions_user_active_idx ON push_subscriptions(user_id,is_active)",
@@ -485,6 +528,8 @@ async function initializeDatabase(): Promise<void> {
     "CREATE INDEX IF NOT EXISTS ticket_checkpoints_ticket_sort_idx ON ticket_checkpoints(ticket_id,sort_order,id)",
     "CREATE INDEX IF NOT EXISTS ticket_assignees_user_idx ON ticket_assignees(user_id,ticket_id)",
     "CREATE INDEX IF NOT EXISTS ticket_events_ticket_date_idx ON ticket_events(ticket_id,created_at)",
+    "CREATE INDEX IF NOT EXISTS calendar_meetings_start_idx ON calendar_meetings(starts_at,status)",
+    "CREATE INDEX IF NOT EXISTS calendar_meeting_attendees_user_idx ON calendar_meeting_attendees(user_id,meeting_id)",
     "CREATE INDEX IF NOT EXISTS ticket_comments_ticket_date_idx ON ticket_comments(ticket_id,created_at)",
     "CREATE INDEX IF NOT EXISTS portal_auth_sessions_user_idx ON portal_auth_sessions(portal_user_id)",
     "CREATE INDEX IF NOT EXISTS portal_auth_sessions_expiry_idx ON portal_auth_sessions(expires_at)",
@@ -521,6 +566,9 @@ async function initializeDatabase(): Promise<void> {
   await ensureColumn(database, "clients", "google_drive_url", "TEXT");
   await ensureColumn(database, "clients", "client_brief", "TEXT NOT NULL DEFAULT ''");
   await ensureColumn(database, "clients", "calendar_enabled", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn(database, "users", "email", "TEXT");
+  await ensureColumn(database, "users", "email_notifications_enabled", "INTEGER NOT NULL DEFAULT 1");
+  await database.prepare("CREATE UNIQUE INDEX IF NOT EXISTS users_email_nocase_unique ON users(email COLLATE NOCASE) WHERE email IS NOT NULL").run();
   await ensureColumn(database, "sessions", "reels_shot", "INTEGER");
   await ensureColumn(database, "sessions", "photos_shot", "INTEGER");
   await ensureColumn(database, "portal_notifications", "title_en", "TEXT");
@@ -531,6 +579,8 @@ async function initializeDatabase(): Promise<void> {
   await ensureColumn(database, "tickets", "completion_url", "TEXT");
   await ensureColumn(database, "tickets", "completion_url_added_at", "TEXT");
   await ensureColumn(database, "tickets", "completion_url_added_by_user_id", "INTEGER");
+  await ensureColumn(database, "ticket_events", "occurred_on", "TEXT");
+  await database.prepare("UPDATE ticket_events SET occurred_on=substr(created_at,1,10) WHERE occurred_on IS NULL").run();
   await database.prepare(
     `INSERT OR IGNORE INTO ticket_assignees (ticket_id,user_id,assigned_by_user_id)
      SELECT id,assigned_user_id,created_by_user_id FROM tickets`,
@@ -600,7 +650,7 @@ async function initializeDatabase(): Promise<void> {
 
 async function ensureColumn(
   database: D1Database,
-  tableName: "clients" | "tasks" | "sessions" | "portal_notifications" | "tickets",
+  tableName: "users" | "clients" | "tasks" | "sessions" | "portal_notifications" | "tickets" | "ticket_events",
   columnName: string,
   definition: string,
 ) {

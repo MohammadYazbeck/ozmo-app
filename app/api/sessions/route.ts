@@ -30,7 +30,7 @@ function handleError(error: unknown) {
 }
 
 function canManageSessions(user: SessionUser) {
-  return user.role === "admin" || user.role === "account_manager";
+  return user.role === "admin" || user.role === "account_manager" || user.role === "task_manager";
 }
 
 function cleanNotes(value: unknown) {

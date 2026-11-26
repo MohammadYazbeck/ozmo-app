@@ -22,7 +22,7 @@ type ClientRow = {
 type StaffStatusRow = {
   user_id: number;
   display_name: string;
-  role: "editor" | "designer" | "account_manager" | "content_creator" | "content_manager";
+  role: "editor" | "designer" | "account_manager" | "content_creator" | "content_manager" | "task_manager";
   report_status: "submitted" | "draft" | null;
   submitted_at: string | null;
 };
@@ -31,7 +31,7 @@ type ActivityRow = {
   id: number;
   created_at: string;
   display_name: string;
-  role: "editor" | "designer" | "account_manager" | "content_creator" | "content_manager";
+  role: "editor" | "designer" | "account_manager" | "content_creator" | "content_manager" | "task_manager";
   client_name: string | null;
   task_type: string;
   description: string;

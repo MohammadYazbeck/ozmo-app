@@ -30,7 +30,7 @@ type ReportRow = {
   summary: string;
   submitted_at: string | null;
   display_name: string;
-  role: "editor" | "designer" | "account_manager" | "content_creator" | "content_manager";
+  role: "editor" | "designer" | "account_manager" | "content_creator" | "content_manager" | "task_manager";
 };
 
 type TaskRow = {
@@ -321,13 +321,14 @@ async function normalizeTasks(rawTasks: RawTask[], role: ReportRow["role"], clie
     designer: ["post_new", "story_new", "post_revision", "other"],
     content_creator: ["meeting", "draft_created", "session_attended"],
     content_manager: ["publish_reel", "publish_post", "publish_story"],
+    task_manager: ["publish_reel", "publish_post", "draft_created", "meeting", "session_scheduled", "session_completed", "session_cancelled", "session_missed", "competitor_analysis", "agency_report", "agency_observation", "other"],
     account_manager: ["publish_reel", "publish_post", "draft_created", "meeting", "session_scheduled", "session_completed", "session_cancelled", "session_missed", "competitor_analysis", "agency_report", "agency_observation", "other"],
   };
   const output: NormalizedTask[] = [];
   for (const raw of rawTasks) {
     const actionType = String(raw.actionType ?? "");
     if (!allowed[role].includes(actionType)) throw new AuthError(403, "ACTION_NOT_ALLOWED", "That task type is not available for this staff member.");
-    const isAgency = role === "account_manager" && AGENCY_ACTIONS.has(actionType);
+    const isAgency = ["account_manager", "task_manager"].includes(role) && AGENCY_ACTIONS.has(actionType);
     const isOther = raw.clientId === OTHER_CLIENT_ID;
     const rawClientId = raw.clientId === "" || raw.clientId == null || isOther ? null : Number(raw.clientId);
     const client = rawClientId == null ? undefined : clients.get(rawClientId);

@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
-type TicketStatus = "open" | "in_progress" | "completed";
+type TicketStatus = "open" | "in_progress" | "completed" | "missed";
 type TicketPriority = "normal" | "high" | "very_high";
 type Person = { id: string | number; displayName: string; role: string; isActive?: boolean };
 type Client = { id: string | number; name: string; isActive?: boolean };
@@ -34,6 +34,7 @@ const STATUS_COPY: Record<TicketStatus, string> = {
   open: "Open",
   in_progress: "In progress",
   completed: "Completed",
+  missed: "Missed",
 };
 const PRIORITY_COPY: Record<TicketPriority, string> = { normal: "Normal", high: "High", very_high: "Very high" };
 
@@ -76,7 +77,7 @@ export default function TicketsPage({
   scope: "mine" | "all";
 }) {
   const isAdmin = currentUser.role === "admin";
-  const canCreate = scope === "all" && (isAdmin || currentUser.role === "account_manager");
+  const canCreate = scope === "all" && (isAdmin || currentUser.role === "account_manager" || currentUser.role === "task_manager");
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [availableUsers, setAvailableUsers] = useState<Person[]>(users);
   const [filter, setFilter] = useState<"active" | TicketStatus>("active");
@@ -133,15 +134,16 @@ export default function TicketsPage({
   );
 
   const visible = useMemo(() => employeeTickets.filter((ticket) => {
-    if (filter === "active") return ticket.status !== "completed";
+    if (filter === "active") return !["completed", "missed"].includes(ticket.status);
     return ticket.status === filter;
   }), [employeeTickets, filter]);
 
   const counts = useMemo(() => ({
-    active: employeeTickets.filter((ticket) => ticket.status !== "completed").length,
+    active: employeeTickets.filter((ticket) => !["completed", "missed"].includes(ticket.status)).length,
     open: employeeTickets.filter((ticket) => ticket.status === "open").length,
     in_progress: employeeTickets.filter((ticket) => ticket.status === "in_progress").length,
     completed: employeeTickets.filter((ticket) => ticket.status === "completed").length,
+    missed: employeeTickets.filter((ticket) => ticket.status === "missed").length,
   }), [employeeTickets]);
 
   const filterEmployees = useMemo(() => {
@@ -226,10 +228,12 @@ export default function TicketsPage({
   }
 
   async function changeStatus(ticket: Ticket, status: TicketStatus) {
+    const missedReason = status === "missed" ? window.prompt("Why was this ticket missed?")?.trim() : "";
+    if (status === "missed" && !missedReason) return;
     setBusy(true);
     setError("");
     try {
-      await request("/api/tickets", { method: "PATCH", body: JSON.stringify({ ticketId: ticket.id, action: "status", status }) });
+      await request("/api/tickets", { method: "PATCH", body: JSON.stringify({ ticketId: ticket.id, action: "status", status, missedReason }) });
       await load();
     } catch (statusError) {
       setError((statusError as Error).message);
@@ -324,7 +328,7 @@ export default function TicketsPage({
   }
 
   function canManageTicket(ticket: Ticket) {
-    return isAdmin || (currentUser.role === "account_manager" && String(ticket.createdByUserId) === String(currentUser.id));
+    return isAdmin || (["account_manager", "task_manager"].includes(currentUser.role) && String(ticket.createdByUserId) === String(currentUser.id));
   }
 
   function canWorkTicket(ticket: Ticket) {
@@ -358,7 +362,7 @@ export default function TicketsPage({
 
       <div className="ticket-filter-bar">
         <nav className="ticket-filters" aria-label="Ticket filters">
-          {(["active", "open", "in_progress", "completed"] as const).map((value) => (
+          {(["active", "open", "in_progress", "completed", "missed"] as const).map((value) => (
             <button key={value} type="button" className={filter === value ? "active" : ""} onClick={() => setFilter(value)}>
               <span>{value === "active" ? "Active" : STATUS_COPY[value]}</span><b>{counts[value]}</b>
             </button>
@@ -378,7 +382,7 @@ export default function TicketsPage({
         <div className="ticket-list">
           {visible.map((ticket) => {
             const done = ticket.checkpoints.filter((checkpoint) => checkpoint.completed).length;
-            const overdue = Boolean(ticket.dueAt && ticket.status !== "completed" && new Date(ticket.dueAt) < new Date());
+            const overdue = Boolean(ticket.dueAt && !["completed", "missed"].includes(ticket.status) && new Date(ticket.dueAt) < new Date());
             const isExpanded = expanded === ticket.id;
             return <article className={`ticket-card status-${ticket.status} priority-${ticket.priority} ${isExpanded ? "expanded" : ""}`} key={ticket.id}>
               <button className="ticket-summary" type="button" onClick={() => { setExpanded(isExpanded ? null : ticket.id); setCompletionDraft(isExpanded ? "" : ticket.completionUrl ?? ""); }} aria-expanded={isExpanded}>
@@ -391,7 +395,7 @@ export default function TicketsPage({
               {isExpanded && <div className="ticket-detail">
                 <div className="ticket-detail-grid">
                   <div className="ticket-description"><span>Description</span><p>{ticket.description || "No description was added."}</p></div>
-                  <div className="ticket-detail-meta"><label className="ticket-manual-status"><span>Status · changed manually</span><select value={ticket.status} disabled={busy || !canWorkTicket(ticket)} onChange={(event) => void changeStatus(ticket, event.target.value as TicketStatus)}>{Object.entries(STATUS_COPY).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><span className="ticket-scheduled"><b>Scheduled start</b>{dateTimeLabel(ticket.scheduledAt)}</span></div>
+                  <div className="ticket-detail-meta"><label className="ticket-manual-status"><span>Status · changed manually</span><select value={ticket.status} disabled={busy || !canWorkTicket(ticket) || (ticket.status === "missed" && !["admin", "task_manager"].includes(currentUser.role))} onChange={(event) => void changeStatus(ticket, event.target.value as TicketStatus)}>{Object.entries(STATUS_COPY).filter(([value]) => value !== "missed" || ticket.status === "missed" || ["admin", "task_manager"].includes(currentUser.role)).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>{["admin", "task_manager"].includes(currentUser.role) && !canWorkTicket(ticket) && ticket.status !== "missed" && <button className="ticket-mark-missed" type="button" onClick={() => void changeStatus(ticket, "missed")}>Mark missed</button>}<span className="ticket-scheduled"><b>Scheduled start</b>{dateTimeLabel(ticket.scheduledAt)}</span></div>
                 </div>
                 {(ticket.assignmentUrl || ticket.completionUrl) && <section className="ticket-links">
                   {ticket.assignmentUrl && <div><span>Assignment link <small>Locked</small></span><a href={ticket.assignmentUrl} target="_blank" rel="noreferrer">Open reference ↗</a></div>}

@@ -1,9 +1,10 @@
 import { AuthError, authErrorResponse, requireUser } from "@/lib/auth";
 import { ensureDatabase, getD1 } from "@/lib/db";
 import { enqueueNotification } from "@/lib/notifications";
+import { damascusDate } from "@/lib/time";
 
-type TicketStatus = "open" | "in_progress" | "completed";
-const STATUSES = new Set<TicketStatus>(["open", "in_progress", "completed"]);
+type TicketStatus = "open" | "in_progress" | "completed" | "missed";
+const STATUSES = new Set<TicketStatus>(["open", "in_progress", "completed", "missed"]);
 type TicketPriority = "normal" | "high" | "very_high";
 const PRIORITIES = new Set<TicketPriority>(["normal", "high", "very_high"]);
 
@@ -129,11 +130,11 @@ async function loadTicket(ticketId: number) {
 
 async function addEvent(ticketId: number, actorId: number, eventType: string, detail = "") {
   await getD1().prepare(
-    "INSERT INTO ticket_events (ticket_id,actor_user_id,event_type,detail) VALUES (?,?,?,?)",
-  ).bind(ticketId, actorId, eventType, detail).run();
+    "INSERT INTO ticket_events (ticket_id,actor_user_id,event_type,detail,occurred_on) VALUES (?,?,?,?,?)",
+  ).bind(ticketId, actorId, eventType, detail, damascusDate()).run();
 }
 
-async function notifyAssignment(ticketId: number, title: string, assigneeIds: number[]) {
+async function notifyAssignment(ticketId: number, title: string, assigneeIds: number[], suppressEmail = false) {
   await enqueueNotification({
     recipientUserIds: assigneeIds,
     kind: "ticket_assigned",
@@ -142,6 +143,7 @@ async function notifyAssignment(ticketId: number, title: string, assigneeIds: nu
     messageEn: `You were assigned: ${title}`,
     messageAr: `تم تعيينك إلى: ${title}`,
     dedupeKey: `ticket:${ticketId}:assigned:${Date.now()}`,
+    suppressEmail,
   });
 }
 
@@ -164,12 +166,31 @@ async function notifyAdminsCompleted(ticketId: number, title: string, actorId: n
   });
 }
 
+async function notifyTicketMissed(ticketId: number, title: string, actorId: number, actorName: string, reason: string) {
+  const participants = await getD1().prepare(
+    `SELECT id FROM users WHERE is_active=1 AND id<>?
+     AND (id=(SELECT created_by_user_id FROM tickets WHERE id=?)
+          OR EXISTS (SELECT 1 FROM ticket_assignees ta WHERE ta.ticket_id=? AND ta.user_id=users.id))`,
+  ).bind(actorId, ticketId, ticketId).all<{ id: number }>();
+  const ids = participants.results.map((row) => Number(row.id));
+  if (!ids.length) return;
+  await enqueueNotification({
+    recipientUserIds: ids,
+    kind: "ticket_missed",
+    titleEn: `${actorName} marked a ticket missed`,
+    titleAr: "تم تحديد التذكرة كفائتة",
+    messageEn: `${title} was marked Missed by ${actorName}. Reason: ${reason}`,
+    messageAr: `قام ${actorName} بتحديد ${title} كفائتة. السبب: ${reason}`,
+    dedupeKey: `ticket:${ticketId}:missed:${Date.now()}`,
+  });
+}
+
 export async function GET(request: Request) {
   try {
     const user = await requireUser(request);
     await ensureDatabase();
     const db = getD1();
-    const canCreate = user.role === "admin" || user.role === "account_manager";
+    const canCreate = user.role === "admin" || user.role === "account_manager" || user.role === "task_manager";
     const requestedScope = new URL(request.url).searchParams.get("scope") === "mine" ? "mine" : "all";
     const scope = requestedScope === "all" && canCreate ? "all" : "mine";
     const access = scope === "all"
@@ -254,7 +275,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const creator = await requireUser(request);
-    if (creator.role !== "admin" && creator.role !== "account_manager") {
+    if (creator.role !== "admin" && creator.role !== "account_manager" && creator.role !== "task_manager") {
       throw new AuthError(403, "TICKET_CREATOR_REQUIRED", "Only administrators and account managers can send tickets.");
     }
     await ensureDatabase();
@@ -288,7 +309,7 @@ export async function POST(request: Request) {
       ).bind(ticketId, label, index).run();
     }
     await addEvent(ticketId, creator.id, "created", assigneeIds.join(","));
-    await notifyAssignment(ticketId, title, assigneeIds);
+    await notifyAssignment(ticketId, title, assigneeIds, Boolean(scheduledAt && new Date(scheduledAt).getTime() > Date.now()));
     return Response.json({ ok: true, ticketId: String(ticketId) }, { status: 201 });
   } catch (error) {
     return authErrorResponse(error);
@@ -306,8 +327,10 @@ export async function PATCH(request: Request) {
     const ticket = await loadTicket(ticketId);
     const isAdmin = user.role === "admin";
     const isAssignee = ticket.assigneeIds.includes(user.id);
-    const canManage = isAdmin || (user.role === "account_manager" && Number(ticket.createdByUserId) === user.id);
-    if (!canManage && !isAssignee) throw new AuthError(403, "TICKET_ACCESS_DENIED", "You cannot update this ticket.");
+    const canManage = isAdmin || (["account_manager", "task_manager"].includes(user.role) && Number(ticket.createdByUserId) === user.id);
+    const canMarkMissed = isAdmin || user.role === "task_manager";
+    const requestedMissedChange = action === "status" && (body.status === "missed" || ticket.status === "missed");
+    if (!canManage && !isAssignee && !(canMarkMissed && requestedMissedChange)) throw new AuthError(403, "TICKET_ACCESS_DENIED", "You cannot update this ticket.");
     const db = getD1();
 
     if (action === "add_comment") {
@@ -340,13 +363,21 @@ export async function PATCH(request: Request) {
     if (action === "status") {
       const status = body.status as TicketStatus;
       if (!STATUSES.has(status)) throw new AuthError(400, "INVALID_STATUS", "Choose a valid status.");
+      if ((status === "missed" || ticket.status === "missed") && !canMarkMissed) {
+        throw new AuthError(403, "MISSED_STATUS_MANAGER_REQUIRED", "Only administrators and task managers can mark or reopen missed tickets.");
+      }
+      const missedReason = status === "missed" ? text(body.missedReason, 500, "Missed reason", true) : "";
       await db.prepare(
         `UPDATE tickets SET status=?,completed_at=CASE WHEN ?='completed' THEN CURRENT_TIMESTAMP ELSE NULL END,
          updated_at=CURRENT_TIMESTAMP WHERE id=?`,
       ).bind(status, status, ticketId).run();
-      await addEvent(ticketId, user.id, "status_changed", `${ticket.status}->${status}`);
+      if (status !== "missed") await addEvent(ticketId, user.id, "status_changed", `${ticket.status}->${status}`);
       if (status === "completed" && ticket.status !== "completed") {
         await notifyAdminsCompleted(ticketId, ticket.title, user.id, user.displayName);
+      }
+      if (status === "missed" && ticket.status !== "missed") {
+        await addEvent(ticketId, user.id, "ticket_missed", missedReason);
+        await notifyTicketMissed(ticketId, ticket.title, user.id, user.displayName, missedReason);
       }
       if (ticket.status === "completed" && status !== "completed") {
         await enqueueNotification({
@@ -455,7 +486,7 @@ export async function PATCH(request: Request) {
       ]);
       await addEvent(ticketId, user.id, "updated");
       const addedAssignees = nextAssigneeIds.filter((id) => !ticket.assigneeIds.includes(id));
-      if (addedAssignees.length) await notifyAssignment(ticketId, title, addedAssignees);
+      if (addedAssignees.length) await notifyAssignment(ticketId, title, addedAssignees, Boolean(scheduledAt && new Date(scheduledAt).getTime() > Date.now()));
       return Response.json({ ok: true });
     }
 
@@ -502,7 +533,7 @@ export async function DELETE(request: Request) {
     const body = await request.json().catch(() => null) as { ticketId?: unknown } | null;
     const ticketId = positiveId(body?.ticketId, "Ticket");
     const ticket = await loadTicket(ticketId);
-    const canDelete = actor.role === "admin" || (actor.role === "account_manager" && Number(ticket.createdByUserId) === actor.id);
+    const canDelete = actor.role === "admin" || (["account_manager", "task_manager"].includes(actor.role) && Number(ticket.createdByUserId) === actor.id);
     if (!canDelete) throw new AuthError(403, "TICKET_MANAGER_REQUIRED", "Only the ticket sender or an administrator can delete this ticket.");
     await getD1().prepare(
       "UPDATE tickets SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",

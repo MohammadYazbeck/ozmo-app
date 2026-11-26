@@ -12,12 +12,13 @@ export async function POST(request: Request) {
     if (
       actor.role !== "admin" &&
       actor.role !== "account_manager" &&
+      actor.role !== "task_manager" &&
       actor.role !== "content_manager"
     ) {
       throw new AuthError(
         403,
         "INVENTORY_MANAGER_REQUIRED",
-        "Only administrators, account managers and content managers can adjust inventory.",
+        "Only administrators, account managers, task managers and content managers can adjust inventory.",
       );
     }
     await ensureDatabase();

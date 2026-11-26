@@ -17,6 +17,7 @@ export const USER_ROLES = [
   "account_manager",
   "content_creator",
   "content_manager",
+  "task_manager",
 ] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
@@ -48,6 +49,10 @@ export const users = sqliteTable(
     username: text("username").notNull(),
     displayName: text("display_name").notNull(),
     phone: text("phone").notNull(),
+    email: text("email"),
+    emailNotificationsEnabled: integer("email_notifications_enabled", { mode: "boolean" })
+      .notNull()
+      .default(true),
     role: text("role", { enum: USER_ROLES }).notNull(),
     passwordHash: text("password_hash"),
     isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
@@ -64,6 +69,7 @@ export const users = sqliteTable(
   (table) => [
     uniqueIndex("users_username_unique").on(table.username),
     uniqueIndex("users_phone_unique").on(table.phone),
+    uniqueIndex("users_email_unique").on(table.email),
     index("users_role_idx").on(table.role),
   ],
 );
@@ -317,6 +323,34 @@ export const notificationStates = sqliteTable("notification_states", {
   lastValue: integer("last_value"),
   updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 });
+
+export const emailDeliveries = sqliteTable(
+  "email_deliveries",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    notificationId: integer("notification_id").references(() => notifications.id, { onDelete: "cascade" }),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    recipientEmail: text("recipient_email").notNull(),
+    kind: text("kind").notNull(),
+    subject: text("subject").notNull(),
+    titleAr: text("title_ar").notNull().default(""),
+    messageEn: text("message_en").notNull(),
+    messageAr: text("message_ar").notNull().default(""),
+    actionUrl: text("action_url"),
+    status: text("status", { enum: ["pending", "sent", "failed"] }).notNull().default("pending"),
+    attemptCount: integer("attempt_count").notNull().default(0),
+    nextAttemptAt: text("next_attempt_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+    providerMessageId: text("provider_message_id"),
+    lastError: text("last_error"),
+    sentAt: text("sent_at"),
+    createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+    updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  },
+  (table) => [
+    uniqueIndex("email_deliveries_notification_unique").on(table.notificationId),
+    index("email_deliveries_pending_idx").on(table.status, table.nextAttemptAt),
+  ],
+);
 
 export const pushSubscriptions = sqliteTable(
   "push_subscriptions",
