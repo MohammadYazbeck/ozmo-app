@@ -460,6 +460,27 @@ export async function POST(request: Request) {
            WHERE id=? AND status='draft'`,
         )
         .bind(summary, submittedAt, reportId),
+      database
+        .prepare("DELETE FROM missing_report_days WHERE user_id=? AND report_date=?")
+        .bind(user.id, reportDate),
+      database
+        .prepare(
+          `DELETE FROM report_penalties
+           WHERE user_id=?
+             AND missing_count > (
+               SELECT COUNT(*) FROM missing_report_days WHERE user_id=?
+             )`,
+        )
+        .bind(user.id, user.id),
+      database.prepare(
+        `DELETE FROM notifications
+         WHERE kind='report_penalty'
+           AND dedupe_key LIKE 'report:penalty:%'
+           AND NOT EXISTS (
+             SELECT 1 FROM report_penalties p
+             WHERE notifications.dedupe_key='report:penalty:' || p.user_id || ':' || p.missing_count
+           )`,
+      ),
     ];
     const sessionAlertIds = new Set<number>();
 

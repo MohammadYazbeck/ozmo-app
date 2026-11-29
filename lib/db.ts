@@ -582,6 +582,31 @@ async function initializeDatabase(): Promise<void> {
   await ensureColumn(database, "ticket_events", "occurred_on", "TEXT");
   await database.prepare("UPDATE ticket_events SET occurred_on=substr(created_at,1,10) WHERE occurred_on IS NULL").run();
   await database.prepare(
+    `DELETE FROM missing_report_days
+     WHERE EXISTS (
+       SELECT 1 FROM reports r
+       WHERE r.user_id=missing_report_days.user_id
+         AND r.report_date=missing_report_days.report_date
+         AND r.status='submitted'
+     )`,
+  ).run();
+  await database.prepare(
+    `DELETE FROM report_penalties
+     WHERE missing_count > (
+       SELECT COUNT(*) FROM missing_report_days m
+       WHERE m.user_id=report_penalties.user_id
+     )`,
+  ).run();
+  await database.prepare(
+    `DELETE FROM notifications
+     WHERE kind='report_penalty'
+       AND dedupe_key LIKE 'report:penalty:%'
+       AND NOT EXISTS (
+         SELECT 1 FROM report_penalties p
+         WHERE notifications.dedupe_key='report:penalty:' || p.user_id || ':' || p.missing_count
+       )`,
+  ).run();
+  await database.prepare(
     `INSERT OR IGNORE INTO ticket_assignees (ticket_id,user_id,assigned_by_user_id)
      SELECT id,assigned_user_id,created_by_user_id FROM tickets`,
   ).run();

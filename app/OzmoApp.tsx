@@ -579,6 +579,7 @@ function newTask(role: Role, firstClientId = ""): ReportTask {
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
+    cache: init?.cache ?? (!init?.method || init.method === "GET" ? "no-store" : undefined),
     headers: {
       "Content-Type": "application/json",
       ...(init?.headers ?? {}),

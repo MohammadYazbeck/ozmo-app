@@ -160,3 +160,20 @@ test("queues important team emails with SMTP retries and per-user controls", asy
   assert.match(staffUi, /Test email/);
   assert.match(staffUi, /EmailDeliveryPanel/);
 });
+
+test("clears missed daily-report state when a report is submitted", async () => {
+  const [reports, notifications, database, dashboard, staffUi] = await Promise.all([
+    readFile(new URL("../app/api/reports/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../lib/notifications.ts", import.meta.url), "utf8"),
+    readFile(new URL("../lib/db.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/dashboard/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/OzmoApp.tsx", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(reports, /DELETE FROM missing_report_days WHERE user_id=\? AND report_date=\?/);
+  assert.match(reports, /DELETE FROM report_penalties/);
+  assert.match(notifications, /WHERE NOT EXISTS \(\s*SELECT 1 FROM reports/);
+  assert.match(database, /DELETE FROM missing_report_days[\s\S]*status='submitted'/);
+  assert.match(dashboard, /Cache-Control": "no-store"/);
+  assert.match(staffUi, /cache: init\?\.cache \?\?/);
+});

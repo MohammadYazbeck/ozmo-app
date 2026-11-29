@@ -295,7 +295,7 @@ export async function GET(request: Request) {
           createdByName: session.creator_name,
         })),
       },
-    });
+    }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return authErrorResponse(error);
   }

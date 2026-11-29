@@ -468,7 +468,23 @@ async function recordMissingReportsAndPenalties(
   if (reportDate < effectiveStart) return 0;
   const adminIds = await getActiveUserIds(["admin"]);
   for (const user of missing) {
-    await db.prepare("INSERT OR IGNORE INTO missing_report_days (user_id,report_date) VALUES (?,?)").bind(user.userId, reportDate).run();
+    await db.prepare(
+      `INSERT OR IGNORE INTO missing_report_days (user_id,report_date)
+       SELECT ?,?
+       WHERE NOT EXISTS (
+         SELECT 1 FROM reports
+         WHERE user_id=? AND report_date=? AND status='submitted'
+       )`,
+    ).bind(user.userId, reportDate, user.userId, reportDate).run();
+    const stillMissing = await db.prepare(
+      `SELECT 1 FROM missing_report_days m
+       WHERE m.user_id=? AND m.report_date=?
+         AND NOT EXISTS (
+           SELECT 1 FROM reports r
+           WHERE r.user_id=m.user_id AND r.report_date=m.report_date AND r.status='submitted'
+         )`,
+    ).bind(user.userId, reportDate).first();
+    if (!stillMissing) continue;
     const row = await db.prepare("SELECT COUNT(*) AS count FROM missing_report_days WHERE user_id=? AND report_date>=?").bind(user.userId, effectiveStart).first<{ count: number }>();
     const count = Number(row?.count ?? 0);
     if (count === 0 || count % 5 !== 0) continue;
