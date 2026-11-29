@@ -122,8 +122,8 @@ export async function GET(request: Request) {
        LEFT JOIN ticket_checkpoints cp
          ON te.event_type IN ('checkpoint_completed','checkpoint_reopened')
         AND cp.id=CAST(te.detail AS INTEGER)
-       WHERE te.actor_user_id=? AND te.occurred_on=?
-         AND te.event_type IN ('status_changed','checkpoint_completed','checkpoint_reopened','ticket_missed')
+       WHERE COALESCE(te.report_user_id,te.actor_user_id)=? AND te.occurred_on=?
+         AND te.event_type IN ('status_changed','checkpoint_completed','checkpoint_reopened','ticket_missed','ticket_completed_shared')
        ORDER BY te.created_at,te.id`,
     ).bind(user.id, reportDate).all<TicketActivityRow>();
     const ticketActivity = ticketActivityResult.results.map((item) => ({

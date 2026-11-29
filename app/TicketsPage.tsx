@@ -82,6 +82,7 @@ export default function TicketsPage({
   const [availableUsers, setAvailableUsers] = useState<Person[]>(users);
   const [filter, setFilter] = useState<"active" | TicketStatus>("active");
   const [employeeFilter, setEmployeeFilter] = useState("");
+  const [clientFilter, setClientFilter] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Ticket | null>(null);
@@ -126,30 +127,39 @@ export default function TicketsPage({
     };
   }, [load]);
 
-  const employeeTickets = useMemo(
-    () => employeeFilter
-      ? tickets.filter((ticket) => ticket.assignees.some((assignee) => assignee.userId === employeeFilter))
-      : tickets,
-    [employeeFilter, tickets],
-  );
+  const filteredTickets = useMemo(() => tickets.filter((ticket) => {
+    const matchesEmployee = !employeeFilter
+      || ticket.assignees.some((assignee) => String(assignee.userId) === employeeFilter);
+    const matchesClient = !clientFilter
+      || (clientFilter === "__internal__" ? ticket.clientId == null : String(ticket.clientId) === clientFilter);
+    return matchesEmployee && matchesClient;
+  }), [clientFilter, employeeFilter, tickets]);
 
-  const visible = useMemo(() => employeeTickets.filter((ticket) => {
+  const visible = useMemo(() => filteredTickets.filter((ticket) => {
     if (filter === "active") return !["completed", "missed"].includes(ticket.status);
     return ticket.status === filter;
-  }), [employeeTickets, filter]);
+  }), [filteredTickets, filter]);
 
   const counts = useMemo(() => ({
-    active: employeeTickets.filter((ticket) => !["completed", "missed"].includes(ticket.status)).length,
-    open: employeeTickets.filter((ticket) => ticket.status === "open").length,
-    in_progress: employeeTickets.filter((ticket) => ticket.status === "in_progress").length,
-    completed: employeeTickets.filter((ticket) => ticket.status === "completed").length,
-    missed: employeeTickets.filter((ticket) => ticket.status === "missed").length,
-  }), [employeeTickets]);
+    active: filteredTickets.filter((ticket) => !["completed", "missed"].includes(ticket.status)).length,
+    open: filteredTickets.filter((ticket) => ticket.status === "open").length,
+    in_progress: filteredTickets.filter((ticket) => ticket.status === "in_progress").length,
+    completed: filteredTickets.filter((ticket) => ticket.status === "completed").length,
+    missed: filteredTickets.filter((ticket) => ticket.status === "missed").length,
+  }), [filteredTickets]);
 
   const filterEmployees = useMemo(() => {
     const members = new Map<string, string>();
     tickets.forEach((ticket) => ticket.assignees.forEach((assignee) => members.set(assignee.userId, assignee.displayName)));
     return [...members.entries()].sort((left, right) => left[1].localeCompare(right[1], "en", { sensitivity: "base" }));
+  }, [tickets]);
+
+  const filterClients = useMemo(() => {
+    const ticketClients = new Map<string, string>();
+    tickets.forEach((ticket) => {
+      if (ticket.clientId && ticket.clientName) ticketClients.set(String(ticket.clientId), ticket.clientName);
+    });
+    return [...ticketClients.entries()].sort((left, right) => left[1].localeCompare(right[1], "en", { sensitivity: "base" }));
   }, [tickets]);
 
   const sortedClients = useMemo(
@@ -352,7 +362,7 @@ export default function TicketsPage({
         <div>
           <span className="eyebrow">Team workflow</span>
           <h1>{scope === "all" ? "All tickets" : "My tickets"}</h1>
-          <p>{scope === "all" ? "View the full team queue, assign new work, and filter tickets by employee." : "Tickets assigned directly to you, with shared progress and deadlines."}</p>
+          <p>{scope === "all" ? "View the full team queue, assign new work, and filter tickets by employee or client." : "Tickets assigned directly to you, with shared progress and deadlines."}</p>
         </div>
         <div className="ticket-heading-actions">
           <button className="button" type="button" disabled={loading} onClick={() => void load()}>↻ Refresh</button>
@@ -368,7 +378,10 @@ export default function TicketsPage({
             </button>
           ))}
         </nav>
-        {scope === "all" && <label className="ticket-employee-filter"><span>Assigned employee</span><select value={employeeFilter} onChange={(event) => setEmployeeFilter(event.target.value)}><option value="">All employees</option>{filterEmployees.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>}
+        {scope === "all" && <div className="ticket-select-filters">
+          <label className="ticket-list-filter"><span>Assigned employee</span><select value={employeeFilter} onChange={(event) => setEmployeeFilter(event.target.value)}><option value="">All employees</option>{filterEmployees.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+          <label className="ticket-list-filter"><span>Client</span><select value={clientFilter} onChange={(event) => setClientFilter(event.target.value)}><option value="">All clients</option><option value="__internal__">Internal tasks</option>{filterClients.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+        </div>}
       </div>
 
       {error && <div className="form-error ticket-feedback">{error}</div>}

@@ -1,6 +1,6 @@
 import { AuthError, authErrorResponse, requireAdmin } from "@/lib/auth";
 import { ensureDatabase, getD1 } from "@/lib/db";
-import { damascusDate, localDamascusDateTimeToIso } from "@/lib/time";
+import { localDamascusDateTimeToIso } from "@/lib/time";
 import { syncCalendarFromReport } from "@/lib/content-calendar";
 import { notifyPortalClient } from "@/lib/portal-notifications";
 
@@ -31,6 +31,14 @@ type ReportRow = {
   submitted_at: string | null;
   display_name: string;
   role: "editor" | "designer" | "account_manager" | "content_creator" | "content_manager" | "task_manager";
+};
+
+type ReportHistoryRow = Omit<ReportRow, "id" | "status" | "summary" | "submitted_at"> & {
+  id: number | null;
+  status: "draft" | "submitted" | "missing";
+  summary: string;
+  submitted_at: string | null;
+  entry_type: "report" | "missing";
 };
 
 type TaskRow = {
@@ -69,23 +77,98 @@ export async function GET(request: Request) {
   try {
     await requireAdmin(request);
     await ensureDatabase();
-    const date = new URL(request.url).searchParams.get("date") ?? damascusDate();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      throw new AuthError(400, "INVALID_REPORT_DATE", "Choose a valid report date.");
-    }
     const database = getD1();
+    const members = await database.prepare(
+      `SELECT u.id,u.display_name,u.role,u.is_active,
+              COUNT(r.id) AS report_count,MAX(r.report_date) AS last_report_date
+       FROM users u
+       LEFT JOIN reports r ON r.user_id=u.id
+       WHERE u.role<>'admin'
+       GROUP BY u.id,u.display_name,u.role,u.is_active
+       ORDER BY u.is_active DESC,u.display_name COLLATE NOCASE`,
+    ).all<{
+      id: number;
+      display_name: string;
+      role: ReportRow["role"];
+      is_active: number;
+      report_count: number;
+      last_report_date: string | null;
+    }>();
+    const requestedUserId = Number(new URL(request.url).searchParams.get("userId"));
+    const selectedMember = members.results.find((member) => member.id === requestedUserId)
+      ?? members.results[0];
+    const searchParams = new URL(request.url).searchParams;
+    const month = searchParams.get("month") ?? "";
+    const status = searchParams.get("status") ?? "all";
+    const page = Math.max(1, Number.parseInt(searchParams.get("page") ?? "1", 10) || 1);
+    const pageSize = 20;
+    if (month && !/^\d{4}-\d{2}$/.test(month)) {
+      throw new AuthError(400, "INVALID_REPORT_MONTH", "Choose a valid report month.");
+    }
+    if (!new Set(["all", "submitted", "draft", "missing"]).has(status)) {
+      throw new AuthError(400, "INVALID_REPORT_STATUS", "Choose a valid report status.");
+    }
+    const historySql = `
+      WITH history AS (
+        SELECT r.id,r.user_id,r.report_date,
+               CASE WHEN r.status='draft' AND EXISTS (
+                 SELECT 1 FROM missing_report_days missed
+                 WHERE missed.user_id=r.user_id AND missed.report_date=r.report_date
+               ) THEN 'missing' ELSE r.status END AS status,
+               r.summary,r.submitted_at,
+               u.display_name,u.role,'report' AS entry_type
+        FROM reports r JOIN users u ON u.id=r.user_id
+        WHERE r.user_id=? AND u.role<>'admin'
+        UNION ALL
+        SELECT NULL AS id,m.user_id,m.report_date,'missing' AS status,'' AS summary,
+               NULL AS submitted_at,u.display_name,u.role,'missing' AS entry_type
+        FROM missing_report_days m JOIN users u ON u.id=m.user_id
+        WHERE m.user_id=? AND u.role<>'admin'
+          AND NOT EXISTS (
+            SELECT 1 FROM reports existing
+            WHERE existing.user_id=m.user_id AND existing.report_date=m.report_date
+          )
+      )`;
+    const selectedUserId = selectedMember?.id ?? -1;
     const reports = await database
       .prepare(
-        `SELECT r.id,r.user_id,r.report_date,r.status,r.summary,r.submitted_at,
-                u.display_name,u.role
-         FROM reports r
-         JOIN users u ON u.id=r.user_id
-         WHERE r.report_date=? AND u.role<>'admin'
-         ORDER BY u.display_name`,
+        `${historySql}
+         SELECT * FROM history
+         WHERE (?='' OR substr(report_date,1,7)=?)
+           AND (?='all' OR status=?)
+         ORDER BY report_date DESC,entry_type
+         LIMIT ? OFFSET ?`,
       )
-      .bind(date)
-      .all<ReportRow>();
-    const taskRows = reports.results.length
+      .bind(selectedUserId, selectedUserId, month, month, status, status, pageSize, (page - 1) * pageSize)
+      .all<ReportHistoryRow>();
+    const totalRow = await database.prepare(
+      `${historySql}
+       SELECT COUNT(*) AS total FROM history
+       WHERE (?='' OR substr(report_date,1,7)=?)
+         AND (?='all' OR status=?)`,
+    ).bind(selectedUserId, selectedUserId, month, month, status, status).first<{ total: number }>();
+    const months = await database.prepare(
+      `SELECT month FROM (
+         SELECT DISTINCT substr(report_date,1,7) AS month FROM reports WHERE user_id=?
+         UNION
+         SELECT DISTINCT substr(report_date,1,7) AS month FROM missing_report_days WHERE user_id=?
+       ) WHERE month IS NOT NULL ORDER BY month DESC`,
+    ).bind(selectedUserId, selectedUserId).all<{ month: string }>();
+    const summary = await database.prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM reports WHERE user_id=? AND (?='' OR substr(report_date,1,7)=?)) AS report_count,
+         (SELECT COUNT(*) FROM reports WHERE user_id=? AND status='submitted' AND (?='' OR substr(report_date,1,7)=?)) AS submitted_count,
+         (SELECT COUNT(*) FROM missing_report_days m WHERE m.user_id=? AND (?='' OR substr(m.report_date,1,7)=?)
+            AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.user_id=m.user_id AND r.report_date=m.report_date AND r.status='submitted')) AS missing_count,
+         (SELECT COUNT(*) FROM tasks t JOIN reports r ON r.id=t.report_id WHERE r.user_id=? AND (?='' OR substr(r.report_date,1,7)=?)) AS task_count`,
+    ).bind(
+      selectedUserId, month, month,
+      selectedUserId, month, month,
+      selectedUserId, month, month,
+      selectedUserId, month, month,
+    ).first<{ report_count: number; submitted_count: number; missing_count: number; task_count: number }>();
+    const reportIds = reports.results.filter((report) => report.id != null).map((report) => report.id as number);
+    const taskRows = reportIds.length
       ? await database
           .prepare(
             `SELECT t.id,t.report_id,t.client_id,c.name AS client_name,
@@ -93,10 +176,10 @@ export async function GET(request: Request) {
                     t.description,t.occurred_on
              FROM tasks t
              LEFT JOIN clients c ON c.id=t.client_id
-             WHERE t.report_id IN (${reports.results.map(() => "?").join(",")})
+             WHERE t.report_id IN (${reportIds.map(() => "?").join(",")})
              ORDER BY t.report_id,t.id`,
           )
-          .bind(...reports.results.map((report) => report.id))
+          .bind(...reportIds)
           .all<TaskRow & { report_id: number }>()
       : { results: [] as Array<TaskRow & { report_id: number }> };
     const tasksByReport = new Map<number, Array<TaskRow & { report_id: number }>>();
@@ -106,9 +189,31 @@ export async function GET(request: Request) {
       tasksByReport.set(task.report_id, rows);
     }
     return Response.json({
-      date,
+      selectedUserId: selectedMember ? String(selectedMember.id) : null,
+      months: months.results.map((item) => item.month),
+      summary: {
+        reportCount: Number(summary?.report_count ?? 0),
+        submittedCount: Number(summary?.submitted_count ?? 0),
+        missingCount: Number(summary?.missing_count ?? 0),
+        taskCount: Number(summary?.task_count ?? 0),
+      },
+      pagination: {
+        page,
+        pageSize,
+        total: Number(totalRow?.total ?? 0),
+        totalPages: Math.max(1, Math.ceil(Number(totalRow?.total ?? 0) / pageSize)),
+      },
+      members: members.results.map((member) => ({
+        id: String(member.id),
+        displayName: member.display_name,
+        role: member.role,
+        isActive: Boolean(member.is_active),
+        reportCount: Number(member.report_count),
+        lastReportDate: member.last_report_date,
+      })),
       reports: reports.results.map((report) => ({
-        id: String(report.id),
+        id: report.id == null ? `missing:${report.user_id}:${report.report_date}` : String(report.id),
+        isMissing: report.entry_type === "missing",
         userId: String(report.user_id),
         reportDate: report.report_date,
         status: report.status,
@@ -116,7 +221,7 @@ export async function GET(request: Request) {
         submittedAt: report.submitted_at,
         displayName: report.display_name,
         role: report.role,
-        tasks: (tasksByReport.get(report.id) ?? []).map(taskToClientTask),
+        tasks: report.id == null ? [] : (tasksByReport.get(report.id) ?? []).map(taskToClientTask),
       })),
     });
   } catch (error) {

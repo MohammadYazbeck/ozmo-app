@@ -110,13 +110,14 @@ test("ships a safe legacy D1 import path", async () => {
 });
 
 test("supports task managers, report-linked ticket activity and one shared calendar", async () => {
-  const [database, migration, tickets, reports, calendar, staffUi] = await Promise.all([
+  const [database, migration, tickets, reports, calendar, staffUi, ticketsPage] = await Promise.all([
     readFile(new URL("../lib/db.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/story-role-migration.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/tickets/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/reports/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/calendar/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/OzmoApp.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/TicketsPage.tsx", import.meta.url), "utf8"),
   ]);
 
   assert.match(database, /'content_manager','task_manager'/);
@@ -128,13 +129,20 @@ test("supports task managers, report-linked ticket activity and one shared calen
   assert.match(tickets, /user\.role === "task_manager"/);
   assert.match(tickets, /ticket_missed/);
   assert.match(tickets, /missedReason/);
+  assert.match(tickets, /ticket_completed_shared/);
+  assert.match(tickets, /u\.role<>'admin'/);
+  assert.match(database, /report_user_id INTEGER/);
   assert.match(reports, /te\.occurred_on=\?/);
+  assert.match(reports, /COALESCE\(te\.report_user_id,te\.actor_user_id\)=\?/);
+  assert.match(reports, /ticket_completed_shared/);
   assert.match(reports, /ticketActivity/);
   assert.match(calendar, /body\?\.action === "meeting_save"/);
   assert.match(calendar, /body\?\.action === "meeting_status"/);
   assert.match(staffUi, /title="Calendar"/);
   assert.match(staffUi, /ReportTicketsPanel/);
   assert.match(staffUi, /MEETING_STATUS_AR/);
+  assert.match(ticketsPage, /All clients/);
+  assert.match(ticketsPage, /clientFilter/);
 });
 
 test("queues important team emails with SMTP retries and per-user controls", async () => {
@@ -176,4 +184,26 @@ test("clears missed daily-report state when a report is submitted", async () => 
   assert.match(database, /DELETE FROM missing_report_days[\s\S]*status='submitted'/);
   assert.match(dashboard, /Cache-Control": "no-store"/);
   assert.match(staffUi, /cache: init\?\.cache \?\?/);
+});
+
+test("loads the complete report history for a selected team member", async () => {
+  const [adminReports, staffUi] = await Promise.all([
+    readFile(new URL("../app/api/admin/reports/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/OzmoApp.tsx", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(adminReports, /searchParams\.get\("userId"\)/);
+  assert.match(adminReports, /WHERE r\.user_id=\?/);
+  assert.match(adminReports, /ORDER BY report_date DESC/);
+  assert.match(adminReports, /last_report_date/);
+  assert.match(adminReports, /missing_report_days/);
+  assert.match(adminReports, /LIMIT \? OFFSET \?/);
+  assert.match(adminReports, /searchParams\.get\("month"\)/);
+  assert.match(adminReports, /searchParams\.get\("status"\)/);
+  assert.match(staffUi, /Reports by team member/);
+  assert.match(staffUi, /Previous reports/);
+  assert.match(staffUi, /report-history-list/);
+  assert.match(staffUi, /All months/);
+  assert.match(staffUi, /Edit report/);
+  assert.match(staffUi, /report-month-group/);
 });

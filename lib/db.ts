@@ -459,6 +459,7 @@ async function initializeDatabase(): Promise<void> {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
       actor_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      report_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       event_type TEXT NOT NULL,
       detail TEXT NOT NULL DEFAULT '',
       occurred_on TEXT NOT NULL,
@@ -580,6 +581,7 @@ async function initializeDatabase(): Promise<void> {
   await ensureColumn(database, "tickets", "completion_url_added_at", "TEXT");
   await ensureColumn(database, "tickets", "completion_url_added_by_user_id", "INTEGER");
   await ensureColumn(database, "ticket_events", "occurred_on", "TEXT");
+  await ensureColumn(database, "ticket_events", "report_user_id", "INTEGER");
   await database.prepare("UPDATE ticket_events SET occurred_on=substr(created_at,1,10) WHERE occurred_on IS NULL").run();
   await database.prepare(
     `DELETE FROM missing_report_days

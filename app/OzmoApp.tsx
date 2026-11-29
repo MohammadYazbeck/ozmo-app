@@ -112,7 +112,7 @@ type DailyReport = {
     id: string;
     ticketId: string;
     ticketTitle: string;
-    eventType: "status_changed" | "checkpoint_completed" | "checkpoint_reopened" | "ticket_missed";
+    eventType: "status_changed" | "checkpoint_completed" | "checkpoint_reopened" | "ticket_missed" | "ticket_completed_shared";
     detail: string;
     checkpointLabel?: string | null;
     createdAt: string;
@@ -220,7 +220,8 @@ type AdminReport = {
   id: string;
   userId: string;
   reportDate: string;
-  status: "draft" | "submitted";
+  status: "draft" | "submitted" | "missing";
+  isMissing?: boolean;
   summary: string;
   submittedAt?: string | null;
   displayName: string;
@@ -1234,6 +1235,7 @@ function ReportTicketsPanel({ report, onChanged }: { report: DailyReport; onChan
     if (item.eventType === "checkpoint_completed") return `Completed checkpoint “${item.checkpointLabel ?? "Checkpoint"}”`;
     if (item.eventType === "checkpoint_reopened") return `Reopened checkpoint “${item.checkpointLabel ?? "Checkpoint"}”`;
     if (item.eventType === "ticket_missed") return `Marked ticket Missed · ${item.detail}`;
+    if (item.eventType === "ticket_completed_shared") return `Completed ticket · marked by ${item.detail}`;
     const next = item.detail.split("->")[1];
     return `Changed status to ${next === "in_progress" ? "In Progress" : next === "completed" ? "Completed" : "Open"}`;
   };
@@ -2279,35 +2281,69 @@ function AdminDashboard({
 }
 
 function AdminReportsPage({ clients }: { clients: Client[] }) {
-  const [date, setDate] = useState(todayInDamascus());
+  type ReportMember = { id: string; displayName: string; role: Exclude<Role, "admin">; isActive?: boolean; reportCount: number; lastReportDate: string | null };
+  const [members, setMembers] = useState<ReportMember[]>([]);
+  const [memberId, setMemberId] = useState("");
   const [reports, setReports] = useState<AdminReport[]>([]);
+  const [months, setMonths] = useState<string[]>([]);
+  const [monthFilter, setMonthFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "submitted" | "draft" | "missing">("all");
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({ page: 1, pageSize: 20, total: 0, totalPages: 1 });
+  const [summary, setSummary] = useState({ reportCount: 0, submittedCount: 0, missingCount: 0, taskCount: 0 });
   const [selectedId, setSelectedId] = useState("");
   const [tasks, setTasks] = useState<ReportTask[]>([]);
+  const [editMode, setEditMode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const selected = reports.find((report) => report.id === selectedId);
+  const selectedMember = members.find((member) => String(member.id) === memberId);
+  const groupedReports = useMemo(() => {
+    const groups = new Map<string, AdminReport[]>();
+    reports.forEach((report) => {
+      const key = report.reportDate.slice(0, 7);
+      groups.set(key, [...(groups.get(key) ?? []), report]);
+    });
+    return [...groups.entries()];
+  }, [reports]);
 
   const loadReports = useCallback(async () => {
     setBusy(true);
     setError("");
     try {
-      const result = await api<{ reports: AdminReport[] }>(`/api/admin/reports?date=${encodeURIComponent(date)}`);
+      const result = await api<{
+        members: ReportMember[];
+        selectedUserId: string | null;
+        months: string[];
+        summary: typeof summary;
+        pagination: typeof pagination;
+        reports: AdminReport[];
+      }>(`/api/admin/reports?${new URLSearchParams({
+        ...(memberId ? { userId: memberId } : {}),
+        ...(monthFilter ? { month: monthFilter } : {}),
+        status: statusFilter,
+        page: String(page),
+      }).toString()}`);
+      setMembers(result.members);
+      setMonths(result.months);
+      setSummary(result.summary);
+      setPagination(result.pagination);
       setReports(result.reports);
-      const next = result.reports.find((report) => report.id === selectedId) ?? result.reports[0];
-      setSelectedId(next?.id ?? "");
-      setTasks(next?.tasks ?? []);
+      setMemberId((current) => current || result.selectedUserId || "");
+      setSelectedId((current) => result.reports.some((report) => report.id === current) ? current : result.reports[0]?.id ?? "");
     } catch (loadError) {
       setError((loadError as Error).message);
     } finally {
       setBusy(false);
     }
-  }, [date, selectedId]);
+  }, [memberId, monthFilter, page, statusFilter]);
 
   useEffect(() => { void loadReports(); }, [loadReports]);
   useEffect(() => {
     const next = reports.find((report) => report.id === selectedId);
     setTasks(next?.tasks ?? []);
+    setEditMode(false);
   }, [reports, selectedId]);
 
   function changeTask(index: number, patch: Partial<ReportTask>) {
@@ -2323,6 +2359,7 @@ function AdminReportsPage({ clients }: { clients: Client[] }) {
     try {
       await api("/api/admin/reports", { method: "PATCH", body: JSON.stringify({ reportId: selected.id, tasks }) });
       setMessage(`Report for ${selected.displayName} was updated and inventory effects were recalculated.`);
+      setEditMode(false);
       await loadReports();
     } catch (saveError) {
       setError((saveError as Error).message);
@@ -2331,13 +2368,21 @@ function AdminReportsPage({ clients }: { clients: Client[] }) {
     }
   }
 
-  return <div className="page-stack">
-    <PageHeading eyebrow="Daily reports" title="Review and correct staff reports" copy="Edit a submitted report when work was missed. The inventory change is applied under the original staff member." action={<label className="archive-month-field">Report date<input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>} />
+  return <div className="page-stack admin-reports-page">
+    <PageHeading eyebrow="Team history" title="Reports by team member" copy="Choose a team member to review their complete report history, open any previous day, and correct its recorded work." action={<button className="button button-secondary" type="button" onClick={() => void loadReports()} disabled={busy}><Icon name="refresh" size={16} /> Refresh</button>} />
     {error && <div className="form-error">{error}</div>}
     {message && <div className="form-success">{message}</div>}
-    <section className="dashboard-grid">
-      <article className="content-card submission-card"><header className="section-header"><div><span className="eyebrow">Team reports</span><h2>{date}</h2></div><button className="button button-secondary" type="button" onClick={() => void loadReports()} disabled={busy}><Icon name="refresh" size={16} /> Refresh</button></header><div className="team-status-list">{reports.length ? reports.map((report) => <button className={`team-status-row ${report.id === selectedId ? "is-selected" : ""}`} key={report.id} type="button" onClick={() => setSelectedId(report.id)}><span className={`avatar avatar-${report.role}`}>{initials(report.displayName)}</span><div><strong>{report.displayName}</strong><small>{ROLE_LABELS[report.role]}</small></div><span className={`status-chip status-${report.status}`}>{report.status === "submitted" ? "Submitted" : "Draft"}</span></button>) : <div className="empty-state compact"><strong>No reports for this date</strong><p>Choose another date or wait for a staff report.</p></div>}</div></article>
-      {selected ? <form className="content-card report-admin-editor" onSubmit={saveReport}><header className="section-header"><div><span className="eyebrow">{selected.displayName} · {ROLE_LABELS[selected.role]}</span><h2>{selected.status === "submitted" ? "Edit submitted report" : "Edit draft report"}</h2></div><span className="status-chip status-submitted">{selected.reportDate}</span></header><div className="admin-report-tasks">{tasks.map((task, index) => { const actions = ACTIONS[selected.role]; const action = actions.find((item) => item.value === task.actionType) ?? actions[0]; return <div className="task-editor" key={task.id ?? index}><div className="task-editor-heading"><strong>Task {index + 1}</strong><button className="text-button danger" type="button" onClick={() => setTasks((current) => current.filter((_, taskIndex) => taskIndex !== index))}>Remove</button></div><label>Action<select value={task.actionType} onChange={(event) => changeTask(index, { actionType: event.target.value, clientId: action?.scope === "agency" ? "" : task.clientId })}>{actions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>{action?.scope !== "agency" && <label>Client<select value={task.clientId} onChange={(event) => changeTask(index, { clientId: event.target.value })}><option value="">Choose client</option>{clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}<option value={OTHER_CLIENT_ID}>Other / Non-client work</option></select></label>}<div className="task-editor-fields"><label>Status<select value={task.status} onChange={(event) => changeTask(index, { status: event.target.value as ReportTask["status"] })}><option value="completed">Completed</option><option value="in_progress">In progress</option></select></label><label>Quantity<input type="number" min={1} max={50} value={task.quantity} onChange={(event) => changeTask(index, { quantity: Number(event.target.value) })} /></label></div><label>Notes<textarea rows={2} value={task.notes} onChange={(event) => changeTask(index, { notes: event.target.value })} /></label></div>; })}</div><div className="report-admin-actions"><button className="button button-secondary" type="button" onClick={() => setTasks((current) => [...current, newTask(selected.role, clients[0]?.id ?? "")])}>Add task</button><button className="button button-primary" disabled={busy || tasks.length === 0}>{busy ? "Saving…" : "Save and apply report"}</button></div><p className="muted">Saving replaces the report tasks, reverses the previous inventory movements, then applies the edited report using {selected.displayName} as the recorded actor.</p></form> : <article className="content-card empty-state"><strong>Select a report to edit</strong><p>Submitted and draft reports for the selected date appear on the left.</p></article>}
+    <section className="admin-report-workspace">
+      <aside className="content-card report-history-panel">
+        <label className="report-member-select"><span>Team member</span><select value={memberId} onChange={(event) => { setMemberId(event.target.value); setMonthFilter(""); setStatusFilter("all"); setPage(1); setSelectedId(""); setMessage(""); }} disabled={busy && !members.length}>{members.map((member) => <option key={member.id} value={member.id}>{member.displayName}{member.isActive === false ? " · Inactive" : ""}</option>)}</select></label>
+        {selectedMember && <div className="report-member-profile"><span className={`avatar avatar-${selectedMember.role}`}>{initials(selectedMember.displayName)}</span><div><strong>{selectedMember.displayName}</strong><small>{ROLE_LABELS[selectedMember.role as Role]}{selectedMember.isActive === false ? " · Inactive" : ""}</small></div></div>}
+        <div className="report-history-filters"><label><span>Month</span><select value={monthFilter} onChange={(event) => { setMonthFilter(event.target.value); setPage(1); setSelectedId(""); }}><option value="">All months</option>{months.map((month) => <option key={month} value={month}>{new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`))}</option>)}</select></label><label><span>Status</span><select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value as typeof statusFilter); setPage(1); setSelectedId(""); }}><option value="all">All statuses</option><option value="submitted">Submitted</option><option value="draft">Draft</option><option value="missing">Missing</option></select></label></div>
+        <div className="report-history-stats"><div><strong>{summary.reportCount}</strong><span>Reports</span></div><div><strong>{summary.submittedCount}</strong><span>Submitted</span></div><div className={summary.missingCount ? "has-missing" : ""}><strong>{summary.missingCount}</strong><span>Missing</span></div><div><strong>{summary.taskCount}</strong><span>Tasks</span></div></div>
+        <div className="report-history-heading"><strong>Previous reports</strong><span>{pagination.total}</span></div>
+        <div className="report-history-list">{reports.length ? groupedReports.map(([month, monthReports]) => <section className="report-month-group" key={month}><h3>{new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`))}</h3>{monthReports.map((report) => <button className={report.id === selectedId ? "is-selected" : ""} key={report.id} type="button" onClick={() => { setSelectedId(report.id); setMessage(""); }}><span className="report-history-date"><strong>{formatDate(report.reportDate)}</strong><small>{report.isMissing ? "No report submitted" : `${report.tasks.length} task${report.tasks.length === 1 ? "" : "s"}${report.submittedAt ? ` · ${formatDate(report.submittedAt, true).split(",").pop()?.trim()}` : ""}`}</small></span><span className={`status-chip status-${report.status}`}>{report.status === "submitted" ? "Submitted" : report.status === "missing" ? "Missing" : "Draft"}</span><Icon name="arrow" size={15} /></button>)}</section>) : <div className="empty-state compact"><strong>No matching history</strong><p>Try another month or report status.</p></div>}</div>
+        {pagination.totalPages > 1 && <nav className="report-pagination" aria-label="Report history pages"><button type="button" disabled={busy || page <= 1} onClick={() => { setPage((current) => Math.max(1, current - 1)); setSelectedId(""); }}>Previous</button><span>{page} / {pagination.totalPages}</span><button type="button" disabled={busy || page >= pagination.totalPages} onClick={() => { setPage((current) => current + 1); setSelectedId(""); }}>Next</button></nav>}
+      </aside>
+      {selected?.isMissing ? <article className="content-card report-missing-detail"><span className="empty-icon danger"><Icon name="activity" /></span><span className="status-chip status-missing">Missing report</span><h2>{formatDate(selected.reportDate)}</h2><p>{selected.displayName} was scheduled to report on this date, but no submitted report was recorded. This is a history marker only and does not create or modify report data.</p></article> : selected && !editMode ? <article className="content-card report-read-view"><header className="report-editor-header"><div><span className="eyebrow">{selected.displayName} · {ROLE_LABELS[selected.role]}</span><h2>{formatDate(selected.reportDate)}</h2><p>{selected.status === "submitted" ? `Submitted${selected.submittedAt ? ` ${formatDate(selected.submittedAt, true)}` : ""}` : selected.status === "missing" ? "Submission missing" : "Draft report"} · {selected.tasks.length} task{selected.tasks.length === 1 ? "" : "s"}</p></div><div className="report-read-actions"><span className={`status-chip status-${selected.status}`}>{selected.status === "submitted" ? "Submitted" : selected.status === "missing" ? "Missing" : "Draft"}</span><button className="button button-secondary" type="button" onClick={() => setEditMode(true)}><Icon name="edit" size={15} /> Edit report</button></div></header><div className="report-read-tasks">{selected.tasks.map((task, index) => { const action = ACTIONS[selected.role].find((item) => item.value === task.actionType); const clientName = clients.find((client) => client.id === task.clientId)?.name ?? task.clientName ?? (task.clientId === OTHER_CLIENT_ID ? "Non-client work" : "Agency work"); return <article key={task.id ?? index}><span className="report-task-number">{index + 1}</span><div><strong>{action?.label ?? task.actionType.replaceAll("_", " ")}</strong><small>{clientName}</small>{task.notes && <p>{task.notes}</p>}</div><span className={`status-chip status-${task.status === "completed" ? "submitted" : "draft"}`}>{task.status === "completed" ? "Completed" : "In progress"}</span><b>×{task.quantity}</b></article>; })}</div>{!selected.tasks.length && <div className="empty-state compact"><strong>No tasks recorded</strong><p>This report does not currently contain any work entries.</p></div>}</article> : selected ? <form className="content-card report-admin-editor" onSubmit={saveReport}><header className="report-editor-header"><div><span className="eyebrow">Editing · {selected.displayName}</span><h2>{formatDate(selected.reportDate)}</h2><p>Changes only apply after you save this report.</p></div><span className={`status-chip status-${selected.status}`}>{selected.status === "submitted" ? "Submitted" : selected.status === "missing" ? "Missing" : "Draft"}</span></header><div className="admin-report-tasks">{tasks.map((task, index) => { const actions = ACTIONS[selected.role]; const action = actions.find((item) => item.value === task.actionType) ?? actions[0]; return <div className="task-editor admin-task-editor" key={task.id ?? index}><div className="task-editor-heading"><strong>Task {index + 1}</strong><button className="text-button danger" type="button" onClick={() => setTasks((current) => current.filter((_, taskIndex) => taskIndex !== index))}>Remove</button></div><label>Action<select value={task.actionType} onChange={(event) => { const nextAction = actions.find((item) => item.value === event.target.value); changeTask(index, { actionType: event.target.value, clientId: nextAction?.scope === "agency" ? "" : task.clientId }); }}>{actions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>{action?.scope !== "agency" && <label>Client<select value={task.clientId} onChange={(event) => changeTask(index, { clientId: event.target.value })}><option value="">Choose client</option>{clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}<option value={OTHER_CLIENT_ID}>Other / Non-client work</option></select></label>}<div className="task-editor-fields"><label>Status<select value={task.status} onChange={(event) => changeTask(index, { status: event.target.value as ReportTask["status"] })}><option value="completed">Completed</option><option value="in_progress">In progress</option></select></label><label>Quantity<input type="number" min={1} max={50} value={task.quantity} onChange={(event) => changeTask(index, { quantity: Number(event.target.value) })} /></label></div><label>Notes<textarea rows={2} value={task.notes} onChange={(event) => changeTask(index, { notes: event.target.value })} /></label></div>; })}</div><div className="report-admin-actions"><div><button className="button" type="button" onClick={() => { setTasks(selected.tasks); setEditMode(false); }}>Cancel</button><button className="button button-secondary" type="button" onClick={() => setTasks((current) => [...current, newTask(selected.role, clients[0]?.id ?? "")])}>Add task</button></div><button className="button button-primary" disabled={busy || tasks.length === 0}>{busy ? "Saving…" : "Save and apply report"}</button></div><p className="muted report-editor-note">Saving replaces this report’s tasks, reverses its previous inventory movements, and reapplies the edited work under {selected.displayName}.</p></form> : <article className="content-card report-history-empty"><span className="empty-icon"><Icon name="activity" /></span><strong>Select a previous report</strong><p>Choose a report from {selectedMember?.displayName ?? "the team member"}’s history to review it.</p></article>}
     </section>
   </div>;
 }

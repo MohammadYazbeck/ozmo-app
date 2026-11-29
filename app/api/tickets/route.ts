@@ -128,10 +128,29 @@ async function loadTicket(ticketId: number) {
   return { ...row, assigneeIds: assignees.results.map((item) => Number(item.userId)) };
 }
 
-async function addEvent(ticketId: number, actorId: number, eventType: string, detail = "") {
+async function addEvent(
+  ticketId: number,
+  actorId: number,
+  eventType: string,
+  detail = "",
+  reportUserId: number | null = actorId,
+) {
   await getD1().prepare(
-    "INSERT INTO ticket_events (ticket_id,actor_user_id,event_type,detail,occurred_on) VALUES (?,?,?,?,?)",
-  ).bind(ticketId, actorId, eventType, detail, damascusDate()).run();
+    "INSERT INTO ticket_events (ticket_id,actor_user_id,report_user_id,event_type,detail,occurred_on) VALUES (?,?,?,?,?,?)",
+  ).bind(ticketId, actorId, reportUserId, eventType, detail, damascusDate()).run();
+}
+
+async function addCompletionToAssigneeReports(ticketId: number, actorId: number, actorName: string) {
+  const assignees = await getD1().prepare(
+    `SELECT u.id
+     FROM ticket_assignees ta
+     JOIN users u ON u.id=ta.user_id
+     WHERE ta.ticket_id=? AND u.role<>'admin'
+     ORDER BY ta.assigned_at,ta.user_id`,
+  ).bind(ticketId).all<{ id: number }>();
+  for (const assignee of assignees.results) {
+    await addEvent(ticketId, actorId, "ticket_completed_shared", actorName, Number(assignee.id));
+  }
 }
 
 async function notifyAssignment(ticketId: number, title: string, assigneeIds: number[], suppressEmail = false) {
@@ -371,7 +390,16 @@ export async function PATCH(request: Request) {
         `UPDATE tickets SET status=?,completed_at=CASE WHEN ?='completed' THEN CURRENT_TIMESTAMP ELSE NULL END,
          updated_at=CURRENT_TIMESTAMP WHERE id=?`,
       ).bind(status, status, ticketId).run();
-      if (status !== "missed") await addEvent(ticketId, user.id, "status_changed", `${ticket.status}->${status}`);
+      if (status !== "missed") {
+        if (status === "completed" && ticket.status !== "completed") {
+          // Keep one actor-owned audit event, then credit completion to every
+          // assigned team member who has a daily report.
+          await addEvent(ticketId, user.id, "ticket_completed", `${ticket.status}->${status}`);
+          await addCompletionToAssigneeReports(ticketId, user.id, user.displayName);
+        } else {
+          await addEvent(ticketId, user.id, "status_changed", `${ticket.status}->${status}`);
+        }
+      }
       if (status === "completed" && ticket.status !== "completed") {
         await notifyAdminsCompleted(ticketId, ticket.title, user.id, user.displayName);
       }
