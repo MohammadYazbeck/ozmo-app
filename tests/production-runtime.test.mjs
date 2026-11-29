@@ -193,17 +193,20 @@ test("loads the complete report history for a selected team member", async () =>
   ]);
 
   assert.match(adminReports, /searchParams\.get\("userId"\)/);
-  assert.match(adminReports, /WHERE r\.user_id=\?/);
+  assert.match(adminReports, /r\.user_id=\?/);
   assert.match(adminReports, /ORDER BY report_date DESC/);
   assert.match(adminReports, /last_report_date/);
   assert.match(adminReports, /missing_report_days/);
   assert.match(adminReports, /LIMIT \? OFFSET \?/);
   assert.match(adminReports, /searchParams\.get\("month"\)/);
   assert.match(adminReports, /searchParams\.get\("status"\)/);
+  assert.match(adminReports, /requestedUser === "all"/);
+  assert.match(adminReports, /\?=-1 OR r\.user_id=\?/);
   assert.match(staffUi, /Reports by team member/);
   assert.match(staffUi, /Previous reports/);
   assert.match(staffUi, /report-history-list/);
   assert.match(staffUi, /All months/);
   assert.match(staffUi, /Edit report/);
   assert.match(staffUi, /report-month-group/);
+  assert.match(staffUi, /All team members/);
 });

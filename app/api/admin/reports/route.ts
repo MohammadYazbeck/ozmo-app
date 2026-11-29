@@ -94,10 +94,13 @@ export async function GET(request: Request) {
       report_count: number;
       last_report_date: string | null;
     }>();
-    const requestedUserId = Number(new URL(request.url).searchParams.get("userId"));
-    const selectedMember = members.results.find((member) => member.id === requestedUserId)
-      ?? members.results[0];
     const searchParams = new URL(request.url).searchParams;
+    const requestedUser = searchParams.get("userId");
+    const allTeam = requestedUser === "all";
+    const requestedUserId = Number(requestedUser);
+    const selectedMember = allTeam
+      ? null
+      : members.results.find((member) => member.id === requestedUserId) ?? members.results[0];
     const month = searchParams.get("month") ?? "";
     const status = searchParams.get("status") ?? "all";
     const page = Math.max(1, Number.parseInt(searchParams.get("page") ?? "1", 10) || 1);
@@ -118,54 +121,54 @@ export async function GET(request: Request) {
                r.summary,r.submitted_at,
                u.display_name,u.role,'report' AS entry_type
         FROM reports r JOIN users u ON u.id=r.user_id
-        WHERE r.user_id=? AND u.role<>'admin'
+        WHERE (?=-1 OR r.user_id=?) AND u.role<>'admin'
         UNION ALL
         SELECT NULL AS id,m.user_id,m.report_date,'missing' AS status,'' AS summary,
                NULL AS submitted_at,u.display_name,u.role,'missing' AS entry_type
         FROM missing_report_days m JOIN users u ON u.id=m.user_id
-        WHERE m.user_id=? AND u.role<>'admin'
+        WHERE (?=-1 OR m.user_id=?) AND u.role<>'admin'
           AND NOT EXISTS (
             SELECT 1 FROM reports existing
             WHERE existing.user_id=m.user_id AND existing.report_date=m.report_date
           )
       )`;
-    const selectedUserId = selectedMember?.id ?? -1;
+    const selectedUserId = allTeam ? -1 : selectedMember?.id ?? -1;
     const reports = await database
       .prepare(
         `${historySql}
          SELECT * FROM history
          WHERE (?='' OR substr(report_date,1,7)=?)
            AND (?='all' OR status=?)
-         ORDER BY report_date DESC,entry_type
+         ORDER BY report_date DESC,display_name COLLATE NOCASE,entry_type
          LIMIT ? OFFSET ?`,
       )
-      .bind(selectedUserId, selectedUserId, month, month, status, status, pageSize, (page - 1) * pageSize)
+      .bind(selectedUserId, selectedUserId, selectedUserId, selectedUserId, month, month, status, status, pageSize, (page - 1) * pageSize)
       .all<ReportHistoryRow>();
     const totalRow = await database.prepare(
       `${historySql}
        SELECT COUNT(*) AS total FROM history
        WHERE (?='' OR substr(report_date,1,7)=?)
          AND (?='all' OR status=?)`,
-    ).bind(selectedUserId, selectedUserId, month, month, status, status).first<{ total: number }>();
+    ).bind(selectedUserId, selectedUserId, selectedUserId, selectedUserId, month, month, status, status).first<{ total: number }>();
     const months = await database.prepare(
       `SELECT month FROM (
-         SELECT DISTINCT substr(report_date,1,7) AS month FROM reports WHERE user_id=?
+         SELECT DISTINCT substr(report_date,1,7) AS month FROM reports WHERE (?=-1 OR user_id=?)
          UNION
-         SELECT DISTINCT substr(report_date,1,7) AS month FROM missing_report_days WHERE user_id=?
+         SELECT DISTINCT substr(report_date,1,7) AS month FROM missing_report_days WHERE (?=-1 OR user_id=?)
        ) WHERE month IS NOT NULL ORDER BY month DESC`,
-    ).bind(selectedUserId, selectedUserId).all<{ month: string }>();
+    ).bind(selectedUserId, selectedUserId, selectedUserId, selectedUserId).all<{ month: string }>();
     const summary = await database.prepare(
       `SELECT
-         (SELECT COUNT(*) FROM reports WHERE user_id=? AND (?='' OR substr(report_date,1,7)=?)) AS report_count,
-         (SELECT COUNT(*) FROM reports WHERE user_id=? AND status='submitted' AND (?='' OR substr(report_date,1,7)=?)) AS submitted_count,
-         (SELECT COUNT(*) FROM missing_report_days m WHERE m.user_id=? AND (?='' OR substr(m.report_date,1,7)=?)
+         (SELECT COUNT(*) FROM reports WHERE (?=-1 OR user_id=?) AND (?='' OR substr(report_date,1,7)=?)) AS report_count,
+         (SELECT COUNT(*) FROM reports WHERE (?=-1 OR user_id=?) AND status='submitted' AND (?='' OR substr(report_date,1,7)=?)) AS submitted_count,
+         (SELECT COUNT(*) FROM missing_report_days m WHERE (?=-1 OR m.user_id=?) AND (?='' OR substr(m.report_date,1,7)=?)
             AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.user_id=m.user_id AND r.report_date=m.report_date AND r.status='submitted')) AS missing_count,
-         (SELECT COUNT(*) FROM tasks t JOIN reports r ON r.id=t.report_id WHERE r.user_id=? AND (?='' OR substr(r.report_date,1,7)=?)) AS task_count`,
+         (SELECT COUNT(*) FROM tasks t JOIN reports r ON r.id=t.report_id WHERE (?=-1 OR r.user_id=?) AND (?='' OR substr(r.report_date,1,7)=?)) AS task_count`,
     ).bind(
-      selectedUserId, month, month,
-      selectedUserId, month, month,
-      selectedUserId, month, month,
-      selectedUserId, month, month,
+      selectedUserId, selectedUserId, month, month,
+      selectedUserId, selectedUserId, month, month,
+      selectedUserId, selectedUserId, month, month,
+      selectedUserId, selectedUserId, month, month,
     ).first<{ report_count: number; submitted_count: number; missing_count: number; task_count: number }>();
     const reportIds = reports.results.filter((report) => report.id != null).map((report) => report.id as number);
     const taskRows = reportIds.length
@@ -189,7 +192,7 @@ export async function GET(request: Request) {
       tasksByReport.set(task.report_id, rows);
     }
     return Response.json({
-      selectedUserId: selectedMember ? String(selectedMember.id) : null,
+      selectedUserId: allTeam ? "all" : selectedMember ? String(selectedMember.id) : null,
       months: months.results.map((item) => item.month),
       summary: {
         reportCount: Number(summary?.report_count ?? 0),
