@@ -79,6 +79,7 @@ export const clients = sqliteTable(
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
     ozmoClientId: text("ozmo_client_id").unique(),
+    contentShortcut: text("content_shortcut"),
     name: text("name").notNull(),
     isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
     sessionReelThreshold: integer("session_reel_threshold")
@@ -96,8 +97,63 @@ export const clients = sqliteTable(
   },
   (table) => [
     uniqueIndex("clients_name_unique").on(table.name),
+    uniqueIndex("clients_content_shortcut_unique").on(table.contentShortcut),
     index("clients_active_idx").on(table.isActive),
   ],
+);
+
+export const contentFolders = sqliteTable(
+  "content_folders",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    clientId: integer("client_id").notNull().references(() => clients.id, { onDelete: "restrict" }),
+    year: integer("year").notNull(),
+    month: integer("month").notNull(),
+    shareToken: text("share_token").notNull().unique(),
+    sharingEnabled: integer("sharing_enabled", { mode: "boolean" }).notNull().default(false),
+    createdByUserId: integer("created_by_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+    updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  },
+  (table) => [
+    uniqueIndex("content_folders_client_period_unique").on(table.clientId, table.year, table.month),
+    index("content_folders_client_period_idx").on(table.clientId, table.year, table.month),
+  ],
+);
+
+export const contentEntries = sqliteTable(
+  "content_entries",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    folderId: integer("folder_id").notNull().references(() => contentFolders.id, { onDelete: "cascade" }),
+    contentType: text("content_type").notNull(),
+    contentCode: text("content_code").notNull().unique(),
+    sequenceNumber: integer("sequence_number").notNull(),
+    displayOrder: integer("display_order").notNull(),
+    isExtra: integer("is_extra", { mode: "boolean" }).notNull().default(false),
+    extraSlot: integer("extra_slot"),
+    contentDate: text("content_date"),
+    description: text("description").notNull().default(""),
+    referenceValue: text("reference_value").notNull().default(""),
+    internalNote: text("internal_note").notNull().default(""),
+    status: text("status").notNull().default("draft"),
+    createdByUserId: integer("created_by_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+    updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  },
+  (table) => [index("content_entries_folder_type_order_idx").on(table.folderId, table.contentType, table.isExtra, table.displayOrder)],
+);
+
+export const contentEntryItems = sqliteTable(
+  "content_entry_items",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    entryId: integer("entry_id").notNull().references(() => contentEntries.id, { onDelete: "cascade" }),
+    itemText: text("item_text").notNull(),
+    displayOrder: integer("display_order").notNull(),
+    createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  },
+  (table) => [index("content_entry_items_entry_order_idx").on(table.entryId, table.displayOrder)],
 );
 
 export const clientLogos = sqliteTable("client_logos", {

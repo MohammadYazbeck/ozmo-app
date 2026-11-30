@@ -123,6 +123,7 @@ async function initializeDatabase(): Promise<void> {
     `CREATE TABLE IF NOT EXISTS clients (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       ozmo_client_id TEXT UNIQUE,
+      content_shortcut TEXT,
       name TEXT NOT NULL UNIQUE,
       is_active INTEGER NOT NULL DEFAULT 1,
       session_reel_threshold INTEGER NOT NULL DEFAULT 4,
@@ -131,6 +132,43 @@ async function initializeDatabase(): Promise<void> {
       google_drive_url TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS content_folders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE RESTRICT,
+      year INTEGER NOT NULL CHECK (year BETWEEN 2020 AND 2100),
+      month INTEGER NOT NULL CHECK (month BETWEEN 1 AND 12),
+      share_token TEXT NOT NULL UNIQUE,
+      sharing_enabled INTEGER NOT NULL DEFAULT 0,
+      created_by_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (client_id,year,month)
+    )`,
+    `CREATE TABLE IF NOT EXISTS content_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      folder_id INTEGER NOT NULL REFERENCES content_folders(id) ON DELETE CASCADE,
+      content_type TEXT NOT NULL CHECK (content_type IN ('reel','story','post')),
+      content_code TEXT NOT NULL UNIQUE,
+      sequence_number INTEGER NOT NULL,
+      display_order INTEGER NOT NULL,
+      is_extra INTEGER NOT NULL DEFAULT 0,
+      extra_slot INTEGER CHECK (extra_slot BETWEEN 1 AND 5),
+      content_date TEXT,
+      description TEXT NOT NULL DEFAULT '',
+      reference_value TEXT NOT NULL DEFAULT '',
+      internal_note TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','shot','production','posted')),
+      created_by_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS content_entry_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      entry_id INTEGER NOT NULL REFERENCES content_entries(id) ON DELETE CASCADE,
+      item_text TEXT NOT NULL,
+      display_order INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     )`,
     `CREATE TABLE IF NOT EXISTS client_logos (
       client_id INTEGER PRIMARY KEY REFERENCES clients(id) ON DELETE CASCADE,
@@ -539,6 +577,10 @@ async function initializeDatabase(): Promise<void> {
     "CREATE INDEX IF NOT EXISTS client_calendar_items_client_date_idx ON client_calendar_items(client_id,scheduled_date)",
     "CREATE INDEX IF NOT EXISTS portal_notifications_client_read_idx ON portal_notifications(client_id,read_at,created_at)",
     "CREATE INDEX IF NOT EXISTS portal_push_subscriptions_user_active_idx ON portal_push_subscriptions(portal_user_id,is_active)",
+    "CREATE INDEX IF NOT EXISTS content_folders_client_period_idx ON content_folders(client_id,year,month)",
+    "CREATE INDEX IF NOT EXISTS content_entries_folder_type_order_idx ON content_entries(folder_id,content_type,is_extra,display_order)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS content_entries_extra_slot_unique ON content_entries(folder_id,content_type,extra_slot) WHERE is_extra=1",
+    "CREATE INDEX IF NOT EXISTS content_entry_items_entry_order_idx ON content_entry_items(entry_id,display_order)",
   ];
 
   await database.batch(
@@ -552,6 +594,8 @@ async function initializeDatabase(): Promise<void> {
     "INTEGER NOT NULL DEFAULT 0",
   );
   await ensureColumn(database, "clients", "ozmo_client_id", "TEXT");
+  await ensureColumn(database, "clients", "content_shortcut", "TEXT");
+  await database.prepare("CREATE UNIQUE INDEX IF NOT EXISTS clients_content_shortcut_unique ON clients(content_shortcut COLLATE NOCASE) WHERE content_shortcut IS NOT NULL").run();
   await ensureColumn(
     database,
     "clients",

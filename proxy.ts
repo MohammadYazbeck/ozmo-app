@@ -24,6 +24,7 @@ export function proxy(request: NextRequest) {
   if (
     pathname.startsWith("/api/") &&
     !pathname.startsWith("/api/portal/") &&
+    !pathname.startsWith("/api/content/share/") &&
     pathname !== "/api/health" &&
     pathname !== "/api/client-logo"
   ) {

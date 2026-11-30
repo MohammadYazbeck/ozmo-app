@@ -210,3 +210,32 @@ test("loads the complete report history for a selected team member", async () =>
   assert.match(staffUi, /report-month-group/);
   assert.match(staffUi, /All team members/);
 });
+
+test("ships monthly content folders with safe bilingual client sharing", async () => {
+  const [database, contentApi, sharedApi, contentUi, sharedUi, staffUi, proxy] = await Promise.all([
+    readFile(new URL("../lib/db.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/content/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/content/share/[token]/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/ContentPage.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/content/[token]/SharedContentView.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/OzmoApp.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../proxy.ts", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(database, /CREATE TABLE IF NOT EXISTS content_folders/);
+  assert.match(database, /CREATE TABLE IF NOT EXISTS content_entries/);
+  assert.match(database, /CREATE TABLE IF NOT EXISTS content_entry_items/);
+  assert.match(database, /UNIQUE \(client_id,year,month\)/);
+  assert.match(contentApi, /create_folder/);
+  assert.match(contentApi, /move_extra/);
+  assert.match(contentApi, /randomBytes\(24\)/);
+  assert.match(contentApi, /CLIENT_SHORTCUT_REQUIRED/);
+  assert.doesNotMatch(sharedApi, /internal_note/);
+  assert.match(sharedApi, /sharing_enabled=1/);
+  assert.match(contentUi, /Move to next month/);
+  assert.match(contentUi, /Add Extra/);
+  assert.match(sharedUi, /ozmo-content-language/);
+  assert.match(sharedUi, /تم التصوير/);
+  assert.match(staffUi, /\["content", "Content"/);
+  assert.match(proxy, /\/api\/content\/share\//);
+});

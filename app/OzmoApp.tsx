@@ -22,6 +22,7 @@ import {
 } from "./browserNotifications";
 import PaymentHistory, { type Payment } from "./PaymentHistory";
 import TicketsPage from "./TicketsPage";
+import ContentPage from "./ContentPage";
 
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -49,6 +50,7 @@ type User = {
 type Client = {
   id: string;
   ozmoClientId: string;
+  contentShortcut?: string | null;
   name: string;
   shotReelCount: number;
   reelCount: number;
@@ -283,6 +285,7 @@ type AppSection =
   | "inventory"
   | "clients"
   | "calendar"
+  | "content"
   | "sessions"
   | "archive"
   | "team"
@@ -2704,6 +2707,7 @@ function ClientsPage({
   const [selected, setSelected] = useState(clients[0]?.id ?? "");
   const [addOpen, setAddOpen] = useState(false);
   const [newClientName, setNewClientName] = useState("");
+  const [newClientShortcut, setNewClientShortcut] = useState("");
   const [sessionThreshold, setSessionThreshold] = useState(4);
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState("");
@@ -2712,6 +2716,7 @@ function ClientsPage({
   const [editCurrency, setEditCurrency] = useState("USD");
   const [editGoogleDriveUrl, setEditGoogleDriveUrl] = useState("");
   const [editClientBrief, setEditClientBrief] = useState("");
+  const [editContentShortcut, setEditContentShortcut] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -2770,6 +2775,7 @@ function ClientsPage({
     setEditCurrency(client.remainingPaymentCurrency || "USD");
     setEditGoogleDriveUrl(client.googleDriveUrl || "");
     setEditClientBrief(client.clientBrief || "");
+    setEditContentShortcut(client.contentShortcut || "");
   }, [client]);
   useEffect(() => { if (!client) return; void api<{payments: Payment[]}>(`/api/admin/clients/paid?clientId=${encodeURIComponent(client.id)}`).then(result => setPayments(result.payments)).catch(() => setPayments([])); }, [client]);
 
@@ -2863,10 +2869,12 @@ function ClientsPage({
         method: "POST",
         body: JSON.stringify({
           name: newClientName,
+          contentShortcut: newClientShortcut,
           sessionThreshold,
         }),
       });
       setNewClientName("");
+      setNewClientShortcut("");
       setSessionThreshold(4);
       setAddOpen(false);
       setSelected(result.client.id);
@@ -2937,6 +2945,7 @@ function ClientsPage({
           remainingPaymentCurrency: editCurrency,
           googleDriveUrl: editGoogleDriveUrl,
           clientBrief: editClientBrief,
+          contentShortcut: editContentShortcut,
         }),
       });
       setEditOpen(false);
@@ -3099,6 +3108,10 @@ function ClientsPage({
             />
           </label>
           <label>
+            Content shortcut
+            <input value={newClientShortcut} onChange={(event) => setNewClientShortcut(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8))} minLength={2} maxLength={8} placeholder="BT" required />
+          </label>
+          <label>
             Session warning at
             <div className="input-suffix">
               <input
@@ -3116,7 +3129,7 @@ function ClientsPage({
           </label>
           <button
             className="button button-primary"
-            disabled={busy || newClientName.trim().length < 2}
+            disabled={busy || newClientName.trim().length < 2 || newClientShortcut.length < 2}
           >
             {busy ? "Adding…" : "Create client"}
           </button>
@@ -3218,6 +3231,7 @@ function ClientsPage({
                 <p>Update the client name, inventory warning threshold, or the payment balance shown in the client portal.</p>
               </div>
               <label>Client name<input value={editName} onChange={(event) => setEditName(event.target.value)} required /></label>
+              <label>Content shortcut<input value={editContentShortcut} onChange={(event) => setEditContentShortcut(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8))} minLength={2} maxLength={8} placeholder="BT" required /><small>Used in IDs such as BT DEC26 R1. Must be unique.</small></label>
               <label>Session warning at<div className="input-suffix"><input type="number" min={0} max={100} value={editThreshold} onChange={(event) => setEditThreshold(Number(event.target.value))} required /><span>finished + shot reels left</span></div></label>
               <label>Remaining payment<div className="input-suffix"><input type="number" min={0} step="0.01" value={editPayment} onChange={(event) => setEditPayment(event.target.value)} required /><select value={editCurrency} onChange={(event) => setEditCurrency(event.target.value)}><option value="USD">USD</option><option value="EUR">EUR</option><option value="SYP">SYP</option></select></div></label>
               <label>Google Drive folder link<input type="url" value={editGoogleDriveUrl} onChange={(event) => setEditGoogleDriveUrl(event.target.value)} placeholder="https://drive.google.com/..." /></label>
@@ -6469,12 +6483,14 @@ function AppShell({
   const clientNav: NavItem[] = isAdmin
     ? [
         ["clients", "Clients", "clients"],
+        ["content", "Content", "activity"],
         ["inventory", "Inventory", "box"],
         ["calendar", "Calendar", "calendar"],
         ["sessions", "Sessions", "calendar"],
       ]
     : [
         ["clients", "Client briefs", "clients"],
+        ["content", "Content", "activity"],
         ["inventory", "Inventory", "box"],
         ...(user.role === "account_manager" || user.role === "task_manager" || user.role === "editor" || user.role === "content_manager"
           ? ([["sessions", "Sessions", "calendar"]] as NavItem[])
@@ -6907,6 +6923,7 @@ export default function OzmoApp() {
     if (section === "tickets_all" || section === "tickets_mine") {
       return <TicketsPage key={section} currentUser={user} users={users} clients={clients} scope={section === "tickets_all" ? "all" : "mine"} />;
     }
+    if (section === "content") return <ContentPage userRole={user.role} clients={clients} />;
     if (user.role === "admin") {
       if (section === "home" && dashboard) {
         return <AdminDashboard data={dashboard} onNavigate={setSection} onRefresh={loadData} />;

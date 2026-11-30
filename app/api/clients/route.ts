@@ -9,6 +9,7 @@ import { ensureDatabase, getD1, nextOzmoClientId } from "@/lib/db";
 type ClientInventoryRow = {
   id: number;
   ozmo_client_id: string;
+  content_shortcut: string | null;
   name: string;
   session_reel_threshold: number;
   remaining_payment_cents: number;
@@ -41,7 +42,7 @@ export async function GET(request: Request) {
       database
         .prepare(
           `SELECT
-             c.id,c.ozmo_client_id,c.name,c.session_reel_threshold,
+             c.id,c.ozmo_client_id,c.content_shortcut,c.name,c.session_reel_threshold,
              c.remaining_payment_cents,c.remaining_payment_currency,c.google_drive_url,c.client_brief,c.updated_at,
              COALESCE(MAX(CASE WHEN b.content_type='shot_reel' THEN b.quantity END),0) AS shot_reel_count,
              COALESCE(MAX(CASE WHEN b.content_type='reel' THEN b.quantity END),0) AS reel_count,
@@ -52,7 +53,7 @@ export async function GET(request: Request) {
            FROM clients c
            LEFT JOIN inventory_balances b ON b.client_id=c.id
            WHERE c.is_active=1
-           GROUP BY c.id,c.ozmo_client_id,c.name,c.session_reel_threshold,
+           GROUP BY c.id,c.ozmo_client_id,c.content_shortcut,c.name,c.session_reel_threshold,
                     c.remaining_payment_cents,c.remaining_payment_currency,c.google_drive_url,c.client_brief,c.updated_at
            ORDER BY c.id`,
         )
@@ -74,6 +75,7 @@ export async function GET(request: Request) {
       clients: rows.results.map((client) => ({
         id: String(client.id),
         ozmoClientId: client.ozmo_client_id,
+        contentShortcut: client.content_shortcut,
         name: client.name,
         shotReelCount: canViewReelInventory
           ? Number(client.shot_reel_count)
@@ -110,6 +112,7 @@ export async function POST(request: Request) {
     const body = (await request.json().catch(() => null)) as {
       name?: unknown;
       sessionThreshold?: unknown;
+      contentShortcut?: unknown;
     } | null;
     if (!body || typeof body.name !== "string") {
       throw new AuthError(400, "INVALID_CLIENT_NAME", "Enter a client name.");
@@ -148,6 +151,10 @@ export async function POST(request: Request) {
         "Session threshold must be a whole number from 0 to 100.",
       );
     }
+    const contentShortcut = typeof body.contentShortcut === "string" ? body.contentShortcut.trim().toUpperCase() : "";
+    if (!/^[A-Z0-9]{2,8}$/.test(contentShortcut)) {
+      throw new AuthError(400, "INVALID_CONTENT_SHORTCUT", "Content shortcut must contain 2–8 letters or numbers.");
+    }
 
     const database = getD1();
     const existing = await database
@@ -166,6 +173,8 @@ export async function POST(request: Request) {
         "A client with this name already exists.",
       );
     }
+    const shortcutOwner = await database.prepare("SELECT id FROM clients WHERE content_shortcut=? COLLATE NOCASE AND id<>COALESCE(?,0) LIMIT 1").bind(contentShortcut, existing?.id ?? null).first<{ id: number }>();
+    if (shortcutOwner) throw new AuthError(409, "CONTENT_SHORTCUT_EXISTS", "That content shortcut is already used by another client.");
 
     try {
       const ozmoClientId = existing?.ozmo_client_id ?? await nextOzmoClientId(database);
@@ -174,10 +183,10 @@ export async function POST(request: Request) {
           database
             .prepare(
               `UPDATE clients
-               SET is_active=1,ozmo_client_id=?,session_reel_threshold=?,updated_at=CURRENT_TIMESTAMP
+               SET is_active=1,ozmo_client_id=?,session_reel_threshold=?,content_shortcut=?,updated_at=CURRENT_TIMESTAMP
                WHERE id=? AND is_active=0`,
             )
-            .bind(ozmoClientId, sessionThreshold, existing.id),
+            .bind(ozmoClientId, sessionThreshold, contentShortcut, existing.id),
           ...(["draft", "shot_reel", "reel", "post", "story"] as const).map((contentType) =>
             database
               .prepare(
@@ -192,10 +201,10 @@ export async function POST(request: Request) {
         await database.batch([
           database
             .prepare(
-              `INSERT INTO clients (ozmo_client_id,name,session_reel_threshold)
-               VALUES (?,?,?)`,
+              `INSERT INTO clients (ozmo_client_id,name,session_reel_threshold,content_shortcut)
+               VALUES (?,?,?,?)`,
             )
-            .bind(ozmoClientId, name, sessionThreshold),
+            .bind(ozmoClientId, name, sessionThreshold, contentShortcut),
           ...(["draft", "shot_reel", "reel", "post", "story"] as const).map((contentType) =>
             database
               .prepare(
@@ -222,7 +231,7 @@ export async function POST(request: Request) {
     const created = await database
       .prepare(
         `SELECT
-           c.id,c.ozmo_client_id,c.name,c.session_reel_threshold,
+           c.id,c.ozmo_client_id,c.content_shortcut,c.name,c.session_reel_threshold,
            c.remaining_payment_cents,c.remaining_payment_currency,c.google_drive_url,c.updated_at,
            COALESCE(MAX(CASE WHEN b.content_type='shot_reel' THEN b.quantity END),0) AS shot_reel_count,
            COALESCE(MAX(CASE WHEN b.content_type='reel' THEN b.quantity END),0) AS reel_count,
@@ -233,7 +242,7 @@ export async function POST(request: Request) {
          FROM clients c
          LEFT JOIN inventory_balances b ON b.client_id=c.id
          WHERE c.name=? COLLATE NOCASE AND c.is_active=1
-         GROUP BY c.id,c.ozmo_client_id,c.name,c.session_reel_threshold,
+         GROUP BY c.id,c.ozmo_client_id,c.content_shortcut,c.name,c.session_reel_threshold,
                   c.remaining_payment_cents,c.remaining_payment_currency,c.google_drive_url,c.updated_at
          LIMIT 1`,
       )
@@ -246,6 +255,7 @@ export async function POST(request: Request) {
         client: {
           id: String(created.id),
           ozmoClientId: created.ozmo_client_id,
+          contentShortcut: created.content_shortcut,
           name: created.name,
           shotReelCount: Number(created.shot_reel_count),
           reelCount: Number(created.reel_count),
@@ -281,6 +291,7 @@ export async function PATCH(request: Request) {
       remainingPaymentCurrency?: unknown;
       googleDriveUrl?: unknown;
       clientBrief?: unknown;
+      contentShortcut?: unknown;
     } | null;
     const clientId = Number(body?.id);
     if (!Number.isSafeInteger(clientId) || clientId < 1) {
@@ -343,14 +354,23 @@ export async function PATCH(request: Request) {
     if (clientBrief.length > 10_000) {
       throw new AuthError(400, "INVALID_CLIENT_BRIEF", "Client brief must be 10,000 characters or fewer.");
     }
+    const contentShortcut = typeof body?.contentShortcut === "string" ? body.contentShortcut.trim().toUpperCase() : "";
+    if (!/^[A-Z0-9]{2,8}$/.test(contentShortcut)) {
+      throw new AuthError(400, "INVALID_CONTENT_SHORTCUT", "Content shortcut must contain 2–8 letters or numbers.");
+    }
 
     const database = getD1();
     const existing = await database
-      .prepare("SELECT id FROM clients WHERE id=? AND is_active=1 LIMIT 1")
+      .prepare(`SELECT c.id,c.content_shortcut,
+                EXISTS(SELECT 1 FROM content_folders f WHERE f.client_id=c.id) AS has_content
+                FROM clients c WHERE c.id=? AND c.is_active=1 LIMIT 1`)
       .bind(clientId)
-      .first<{ id: number }>();
+      .first<{ id: number; content_shortcut: string | null; has_content: number }>();
     if (!existing) {
       throw new AuthError(404, "CLIENT_NOT_FOUND", "That active client was not found.");
+    }
+    if (existing.has_content && existing.content_shortcut && existing.content_shortcut !== contentShortcut) {
+      throw new AuthError(409, "CONTENT_SHORTCUT_LOCKED", "The content shortcut cannot change after content folders have been created.");
     }
     const duplicate = await database
       .prepare(
@@ -361,12 +381,19 @@ export async function PATCH(request: Request) {
     if (duplicate) {
       throw new AuthError(409, "CLIENT_EXISTS", "A client with this name already exists.");
     }
+    const shortcutDuplicate = await database
+      .prepare("SELECT id FROM clients WHERE content_shortcut=? COLLATE NOCASE AND id<>? LIMIT 1")
+      .bind(contentShortcut, clientId)
+      .first<{ id: number }>();
+    if (shortcutDuplicate) {
+      throw new AuthError(409, "CONTENT_SHORTCUT_EXISTS", "That content shortcut is already used by another client.");
+    }
     await database
       .prepare(
         `UPDATE clients
          SET name=?,session_reel_threshold=?,remaining_payment_cents=?,
           remaining_payment_currency=?,updated_at=CURRENT_TIMESTAMP,
-          google_drive_url=?,client_brief=?
+          google_drive_url=?,client_brief=?,content_shortcut=?
          WHERE id=? AND is_active=1`,
       )
       .bind(
@@ -376,6 +403,7 @@ export async function PATCH(request: Request) {
         remainingPaymentCurrency,
         normalizeGoogleDriveUrl(body?.googleDriveUrl),
         clientBrief,
+        contentShortcut,
         clientId,
       )
       .run();
@@ -383,7 +411,7 @@ export async function PATCH(request: Request) {
     const updated = await database
       .prepare(
         `SELECT
-           c.id,c.ozmo_client_id,c.name,c.session_reel_threshold,
+           c.id,c.ozmo_client_id,c.content_shortcut,c.name,c.session_reel_threshold,
            c.remaining_payment_cents,c.remaining_payment_currency,c.google_drive_url,c.client_brief,c.updated_at,
            COALESCE(MAX(CASE WHEN b.content_type='shot_reel' THEN b.quantity END),0) AS shot_reel_count,
            COALESCE(MAX(CASE WHEN b.content_type='reel' THEN b.quantity END),0) AS reel_count,
@@ -394,7 +422,7 @@ export async function PATCH(request: Request) {
          FROM clients c
          LEFT JOIN inventory_balances b ON b.client_id=c.id
          WHERE c.id=? AND c.is_active=1
-         GROUP BY c.id,c.ozmo_client_id,c.name,c.session_reel_threshold,
+         GROUP BY c.id,c.ozmo_client_id,c.content_shortcut,c.name,c.session_reel_threshold,
                   c.remaining_payment_cents,c.remaining_payment_currency,c.google_drive_url,c.client_brief,c.updated_at
          LIMIT 1`,
       )
@@ -405,6 +433,7 @@ export async function PATCH(request: Request) {
       client: {
         id: String(updated.id),
         ozmoClientId: updated.ozmo_client_id,
+        contentShortcut: updated.content_shortcut,
         name: updated.name,
         shotReelCount: Number(updated.shot_reel_count),
         reelCount: Number(updated.reel_count),
