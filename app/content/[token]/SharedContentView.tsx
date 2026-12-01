@@ -155,7 +155,7 @@ export default function SharedContentView({ token }: { token: string }) {
   if (error)
     return (
       <main className="shared-content-error">
-        <Image src="/logo-ozmo.png" alt="OZMO" width={160} height={64} />
+        <Image src="/ozmo-brand.png" alt="OZMO" width={190} height={64} />
         <h1>{ar ? "الرابط غير متاح" : "Link unavailable"}</h1>
         <p>{error}</p>
       </main>
@@ -163,7 +163,7 @@ export default function SharedContentView({ token }: { token: string }) {
   if (!folder)
     return (
       <main className="shared-content-loading">
-        <Image src="/logo-ozmo.png" alt="OZMO" width={160} height={64} />
+        <Image src="/ozmo-brand.png" alt="OZMO" width={190} height={64} />
         <span />
       </main>
     );
@@ -176,7 +176,9 @@ export default function SharedContentView({ token }: { token: string }) {
     <main className="shared-content-page" dir={ar ? "rtl" : "ltr"}>
       <header className="shared-content-hero">
         <nav>
-          <Image src="/logo-ozmo.png" alt="OZMO" width={160} height={64} />
+          <div className="shared-content-brand">
+            <Image src="/ozmo-brand.png" alt="OZMO" width={190} height={64} />
+          </div>
           <button type="button" onClick={switchLanguage}>
             {labels.language}
           </button>

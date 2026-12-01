@@ -1,7 +1,14 @@
 "use client";
 /* eslint-disable react-hooks/set-state-in-effect -- effects hydrate server-backed content folders and row drafts */
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 type Role =
   | "admin"
@@ -45,6 +52,12 @@ type Folder = FolderSummary & {
   createdAt: string;
   entries: Entry[];
 };
+type EntryEditorState = {
+  entryId: string;
+  mode: "view" | "edit";
+  isNew: boolean;
+};
+type EntrySaveState = "saved" | "unsaved" | "saving" | "error";
 const MONTHS = [
   "January",
   "February",
@@ -77,6 +90,26 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return payload;
 }
 
+function referenceUrl(value: string) {
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "http:" || url.protocol === "https:"
+      ? url.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function ExternalLinkIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M14 5h5v5M19 5l-8 8" />
+      <path d="M18 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+    </svg>
+  );
+}
+
 export default function ContentPage({
   userRole,
   clients,
@@ -100,6 +133,11 @@ export default function ContentPage({
   const [message, setMessage] = useState("");
   const [drafts, setDrafts] = useState<Record<string, Entry>>({});
   const [itemDrafts, setItemDrafts] = useState<Record<string, string>>({});
+  const [entryEditor, setEntryEditor] = useState<EntryEditorState | null>(null);
+  const [entrySaveStates, setEntrySaveStates] = useState<
+    Record<string, EntrySaveState>
+  >({});
+  const dirtyEntryIds = useRef(new Set<string>());
 
   const loadFolders = useCallback(async () => {
     try {
@@ -119,6 +157,7 @@ export default function ContentPage({
       const result = await request<{ folder: Folder }>(
         `/api/content?folderId=${encodeURIComponent(folderId)}`,
       );
+      dirtyEntryIds.current.clear();
       setFolder(result.folder);
       setDrafts(
         Object.fromEntries(
@@ -135,10 +174,18 @@ export default function ContentPage({
     void loadFolders();
   }, [loadFolders]);
   useEffect(() => {
-    if (folder)
-      setDrafts(
-        Object.fromEntries(folder.entries.map((entry) => [entry.id, entry])),
+    if (folder) {
+      setDrafts((current) =>
+        Object.fromEntries(
+          folder.entries.map((entry) => [
+            entry.id,
+            dirtyEntryIds.current.has(entry.id)
+              ? (current[entry.id] ?? entry)
+              : entry,
+          ]),
+        ),
       );
+    }
   }, [folder]);
 
   const grouped = useMemo(() => {
@@ -157,6 +204,13 @@ export default function ContentPage({
     folder?.entries.filter(
       (entry) => entry.contentType === tab && entry.isExtra,
     ) ?? [];
+  const editorEntry = entryEditor
+    ? (folder?.entries.find((entry) => entry.id === entryEditor.entryId) ??
+      null)
+    : null;
+  const editorDraft = editorEntry
+    ? (drafts[editorEntry.id] ?? editorEntry)
+    : null;
 
   async function createFolder(event: FormEvent) {
     event.preventDefault();
@@ -176,6 +230,7 @@ export default function ContentPage({
           }),
         },
       );
+      dirtyEntryIds.current.clear();
       setFolder(result.folder);
       setCreateOpen(false);
       setMessage(
@@ -195,6 +250,7 @@ export default function ContentPage({
     setBusy(`add-${isExtra}`);
     setError("");
     try {
+      const previousIds = new Set(folder.entries.map((entry) => entry.id));
       const result = await request<{ folder: Folder }>("/api/content", {
         method: "POST",
         body: JSON.stringify({
@@ -205,6 +261,16 @@ export default function ContentPage({
         }),
       });
       setFolder(result.folder);
+      const created = result.folder.entries.find(
+        (entry) => !previousIds.has(entry.id),
+      );
+      if (created) {
+        setEntrySaveStates((current) => ({
+          ...current,
+          [created.id]: "unsaved",
+        }));
+        setEntryEditor({ entryId: created.id, mode: "edit", isNew: true });
+      }
       await loadFolders();
     } catch (reason) {
       setError((reason as Error).message);
@@ -212,10 +278,14 @@ export default function ContentPage({
       setBusy("");
     }
   }
-  async function saveEntry(entryId: string) {
+  async function saveEntry(entryId: string): Promise<boolean> {
     const draft = drafts[entryId];
-    if (!draft) return;
+    if (!draft) return false;
     setBusy(entryId);
+    setEntrySaveStates((current) => ({
+      ...current,
+      [entryId]: "saving",
+    }));
     setError("");
     try {
       const result = await request<{ folder: Folder }>("/api/content", {
@@ -231,10 +301,21 @@ export default function ContentPage({
           items: draft.items,
         }),
       });
+      dirtyEntryIds.current.delete(entryId);
+      setEntrySaveStates((current) => ({
+        ...current,
+        [entryId]: "saved",
+      }));
       setFolder(result.folder);
       setMessage(`${draft.code} saved.`);
+      return true;
     } catch (reason) {
+      setEntrySaveStates((current) => ({
+        ...current,
+        [entryId]: "error",
+      }));
       setError((reason as Error).message);
+      return false;
     } finally {
       setBusy("");
     }
@@ -274,6 +355,7 @@ export default function ContentPage({
         method: "DELETE",
         body: JSON.stringify({ entryId: entry.id }),
       });
+      dirtyEntryIds.current.delete(entry.id);
       setFolder(result.folder);
       await loadFolders();
     } catch (reason) {
@@ -304,6 +386,11 @@ export default function ContentPage({
     }
   }
   function patchEntry(entryId: string, patch: Partial<Entry>) {
+    dirtyEntryIds.current.add(entryId);
+    setEntrySaveStates((current) => ({
+      ...current,
+      [entryId]: "unsaved",
+    }));
     setDrafts((current) => ({
       ...current,
       [entryId]: { ...current[entryId], ...patch },
@@ -315,6 +402,78 @@ export default function ContentPage({
     const current = drafts[entry.id] ?? entry;
     patchEntry(entry.id, { items: [...current.items, value] });
     setItemDrafts((values) => ({ ...values, [entry.id]: "" }));
+  }
+  function openEntryEditor(entry: Entry, mode: "view" | "edit" = "view") {
+    setDrafts((current) => ({
+      ...current,
+      [entry.id]: current[entry.id] ?? entry,
+    }));
+    setItemDrafts((current) => ({ ...current, [entry.id]: "" }));
+    setEntryEditor({ entryId: entry.id, mode, isNew: false });
+  }
+  async function cancelEntryEditor() {
+    if (!entryEditor || !editorEntry) return;
+    if (!entryEditor.isNew) {
+      dirtyEntryIds.current.delete(editorEntry.id);
+      setEntrySaveStates((current) => ({
+        ...current,
+        [editorEntry.id]: "saved",
+      }));
+      setDrafts((current) => ({
+        ...current,
+        [editorEntry.id]: editorEntry,
+      }));
+      setItemDrafts((current) => ({ ...current, [editorEntry.id]: "" }));
+      setEntryEditor(null);
+      return;
+    }
+    setBusy(editorEntry.id);
+    setError("");
+    try {
+      const result = await request<{ folder: Folder }>("/api/content", {
+        method: "DELETE",
+        body: JSON.stringify({ entryId: editorEntry.id }),
+      });
+      dirtyEntryIds.current.delete(editorEntry.id);
+      setEntrySaveStates((current) => {
+        const next = { ...current };
+        delete next[editorEntry.id];
+        return next;
+      });
+      setFolder(result.folder);
+      setEntryEditor(null);
+      await loadFolders();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+  async function saveEntryEditor() {
+    if (!entryEditor) return;
+    if (await saveEntry(entryEditor.entryId)) {
+      setEntryEditor((current) =>
+        current ? { ...current, mode: "view", isNew: false } : current,
+      );
+    }
+  }
+  function getEntrySaveState(entryId: string): EntrySaveState {
+    if (busy === entryId) return "saving";
+    return entrySaveStates[entryId] ?? "saved";
+  }
+  function renderSaveState(state: EntrySaveState) {
+    return (
+      <span className={`content-save-state is-${state}`} aria-live="polite">
+        <i aria-hidden="true" />
+        {state === "saved"
+          ? "Saved"
+          : state === "unsaved"
+            ? "Unsaved changes"
+            : state === "saving"
+              ? "Saving…"
+              : "Save failed"}
+      </span>
+    );
   }
   function renderSheet(rows: Entry[], isExtras = false) {
     return (
@@ -337,8 +496,22 @@ export default function ContentPage({
               {rows.map((entry) => {
                 const draft = drafts[entry.id] ?? entry;
                 const isSaving = busy === entry.id;
+                const saveState = getEntrySaveState(entry.id);
+                const entryReferenceUrl = referenceUrl(draft.reference);
                 return (
-                  <tr key={entry.id}>
+                  <tr
+                    key={entry.id}
+                    className="content-sheet-row"
+                    onClick={(event) => {
+                      if (
+                        (event.target as HTMLElement).closest(
+                          "button,input,textarea,select",
+                        )
+                      )
+                        return;
+                      openEntryEditor(entry);
+                    }}
+                  >
                     <td className="content-sheet-identity">
                       <div className="content-sheet-code">
                         <span>
@@ -347,15 +520,17 @@ export default function ContentPage({
                             : `#${entry.sequence}`}
                         </span>
                         <strong>{entry.code}</strong>
+                        {renderSaveState(saveState)}
                       </div>
                       <div className="content-sheet-order">
                         <button
                           type="button"
                           aria-label={`Move ${entry.code} up`}
                           title="Move up"
-                          onClick={() =>
-                            void entryAction("reorder", entry, "up")
-                          }
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void entryAction("reorder", entry, "up");
+                          }}
                           disabled={isSaving}
                         >
                           ↑
@@ -364,9 +539,10 @@ export default function ContentPage({
                           type="button"
                           aria-label={`Move ${entry.code} down`}
                           title="Move down"
-                          onClick={() =>
-                            void entryAction("reorder", entry, "down")
-                          }
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void entryAction("reorder", entry, "down");
+                          }}
                           disabled={isSaving}
                         >
                           ↓
@@ -379,11 +555,8 @@ export default function ContentPage({
                         aria-label={`Date for ${entry.code}`}
                         type="date"
                         value={draft.date ?? ""}
-                        onChange={(event) =>
-                          patchEntry(entry.id, {
-                            date: event.target.value || null,
-                          })
-                        }
+                        readOnly
+                        onClick={() => openEntryEditor(entry, "edit")}
                       />
                     </td>
                     <td>
@@ -392,43 +565,46 @@ export default function ContentPage({
                         aria-label={`Description for ${entry.code}`}
                         rows={2}
                         value={draft.description}
-                        onChange={(event) =>
-                          patchEntry(entry.id, {
-                            description: event.target.value,
-                          })
-                        }
+                        readOnly
+                        onClick={() => openEntryEditor(entry, "edit")}
                         placeholder="Content idea and execution details"
                       />
                     </td>
                     <td>
-                      <input
-                        className="content-sheet-input"
-                        aria-label={`Reference for ${entry.code}`}
-                        value={draft.reference}
-                        onChange={(event) =>
-                          patchEntry(entry.id, {
-                            reference: event.target.value,
-                          })
-                        }
-                        placeholder="Link or short reference"
-                      />
+                      <div className="content-reference-field">
+                        <input
+                          className="content-sheet-input"
+                          aria-label={`Reference for ${entry.code}`}
+                          value={draft.reference}
+                          readOnly
+                          onClick={() => openEntryEditor(entry, "edit")}
+                          placeholder="Link or short reference"
+                        />
+                        {entryReferenceUrl && (
+                          <a
+                            href={entryReferenceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            title={`Open reference for ${entry.code}`}
+                            aria-label={`Open reference for ${entry.code} in a new tab`}
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            <ExternalLinkIcon />
+                          </a>
+                        )}
+                      </div>
                     </td>
                     <td>
                       <div className="content-sheet-item-list">
                         {draft.items.map((item, index) => (
                           <button
                             type="button"
-                            title="Remove item"
+                            title="Open content editor"
                             key={`${item}-${index}`}
-                            onClick={() =>
-                              patchEntry(entry.id, {
-                                items: draft.items.filter(
-                                  (_, itemIndex) => itemIndex !== index,
-                                ),
-                              })
-                            }
+                            onClick={() => openEntryEditor(entry, "edit")}
                           >
-                            {item}<b>×</b>
+                            {item}
+                            <b>×</b>
                           </button>
                         ))}
                       </div>
@@ -436,22 +612,15 @@ export default function ContentPage({
                         <input
                           maxLength={120}
                           aria-label={`New item for ${entry.code}`}
-                          value={itemDrafts[entry.id] ?? ""}
-                          onChange={(event) =>
-                            setItemDrafts((values) => ({
-                              ...values,
-                              [entry.id]: event.target.value,
-                            }))
-                          }
-                          onKeyDown={(event) => {
-                            if (event.key === "Enter") {
-                              event.preventDefault();
-                              addItem(entry);
-                            }
-                          }}
+                          value=""
+                          readOnly
+                          onClick={() => openEntryEditor(entry, "edit")}
                           placeholder="Add item"
                         />
-                        <button type="button" onClick={() => addItem(entry)}>
+                        <button
+                          type="button"
+                          onClick={() => openEntryEditor(entry, "edit")}
+                        >
                           +
                         </button>
                       </div>
@@ -462,9 +631,8 @@ export default function ContentPage({
                         aria-label={`Internal note for ${entry.code}`}
                         rows={2}
                         value={draft.note}
-                        onChange={(event) =>
-                          patchEntry(entry.id, { note: event.target.value })
-                        }
+                        readOnly
+                        onClick={() => openEntryEditor(entry, "edit")}
                         placeholder="Hidden from client"
                       />
                     </td>
@@ -473,11 +641,17 @@ export default function ContentPage({
                         className={`content-sheet-select status-${draft.status}`}
                         aria-label={`Status for ${entry.code}`}
                         value={draft.status}
-                        onChange={(event) =>
-                          patchEntry(entry.id, {
-                            status: event.target.value as Entry["status"],
-                          })
-                        }
+                        onChange={() => undefined}
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                          openEntryEditor(entry, "edit");
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            openEntryEditor(entry, "edit");
+                          }
+                        }}
                       >
                         <option value="draft">Draft</option>
                         <option value="shot">Shot</option>
@@ -490,18 +664,22 @@ export default function ContentPage({
                         <button
                           className="content-sheet-save"
                           type="button"
-                          onClick={() => void saveEntry(entry.id)}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openEntryEditor(entry);
+                          }}
                           disabled={isSaving}
                         >
-                          {isSaving ? "Saving…" : "Save"}
+                          {isSaving ? "Opening…" : "Open"}
                         </button>
                         {entry.isExtra && (
                           <button
                             className="content-sheet-move"
                             type="button"
-                            onClick={() =>
-                              void entryAction("move_extra", entry)
-                            }
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void entryAction("move_extra", entry);
+                            }}
                             disabled={isSaving}
                           >
                             Move to next month
@@ -512,7 +690,10 @@ export default function ContentPage({
                           type="button"
                           aria-label={`Delete ${entry.code}`}
                           title="Delete row"
-                          onClick={() => void removeEntry(entry)}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void removeEntry(entry);
+                          }}
                           disabled={isSaving}
                         >
                           ×
@@ -526,9 +707,290 @@ export default function ContentPage({
           </table>
         </div>
         <footer className="content-sheet-footer">
-          <span><strong>{rows.length}</strong> {rows.length === 1 ? "row" : "rows"}</span>
-          <span>Edit directly in any cell · scroll sideways for all columns</span>
+          <span>
+            <strong>{rows.length}</strong> {rows.length === 1 ? "row" : "rows"}
+          </span>
+          <span>
+            Open any row to view or edit · changes are tracked per row
+          </span>
         </footer>
+      </div>
+    );
+  }
+
+  function renderEntryEditor() {
+    if (!entryEditor || !editorEntry || !editorDraft) return null;
+    const editing = entryEditor.mode === "edit";
+    const editorSaveState = getEntrySaveState(editorEntry.id);
+    const editorReferenceUrl = referenceUrl(editorDraft.reference);
+    return (
+      <div className="content-editor-backdrop" role="presentation">
+        <section
+          className="content-editor-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="content-editor-title"
+        >
+          <header>
+            <div>
+              <span>
+                {entryEditor.isNew ? "New content" : "Content details"}
+              </span>
+              <h2 id="content-editor-title">{editorEntry.code}</h2>
+              {renderSaveState(editorSaveState)}
+            </div>
+            <button
+              type="button"
+              aria-label={editing ? "Cancel editing" : "Close content details"}
+              onClick={() =>
+                editing ? void cancelEntryEditor() : setEntryEditor(null)
+              }
+            >
+              ×
+            </button>
+          </header>
+
+          {editing ? (
+            <form
+              className="content-editor-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveEntryEditor();
+              }}
+            >
+              <div className="content-editor-grid">
+                <label>
+                  <span>Date</span>
+                  <input
+                    type="date"
+                    value={editorDraft.date ?? ""}
+                    onChange={(event) =>
+                      patchEntry(editorEntry.id, {
+                        date: event.target.value || null,
+                      })
+                    }
+                  />
+                </label>
+                <label>
+                  <span>Status</span>
+                  <select
+                    value={editorDraft.status}
+                    onChange={(event) =>
+                      patchEntry(editorEntry.id, {
+                        status: event.target.value as Entry["status"],
+                      })
+                    }
+                  >
+                    <option value="draft">Draft</option>
+                    <option value="shot">Shot</option>
+                    <option value="production">Production</option>
+                    <option value="posted">Posted</option>
+                  </select>
+                </label>
+                <label className="wide">
+                  <span>Description</span>
+                  <textarea
+                    rows={5}
+                    autoFocus
+                    value={editorDraft.description}
+                    onChange={(event) =>
+                      patchEntry(editorEntry.id, {
+                        description: event.target.value,
+                      })
+                    }
+                    placeholder="Content idea and execution details"
+                  />
+                </label>
+                <label className="wide">
+                  <span>Reference · link or text</span>
+                  <div className="content-reference-field is-editor">
+                    <input
+                      value={editorDraft.reference}
+                      onChange={(event) =>
+                        patchEntry(editorEntry.id, {
+                          reference: event.target.value,
+                        })
+                      }
+                      placeholder="https://… or a short reference"
+                    />
+                    {editorReferenceUrl && (
+                      <a
+                        href={editorReferenceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="Open reference"
+                        aria-label="Open reference in a new tab"
+                      >
+                        <ExternalLinkIcon />
+                      </a>
+                    )}
+                  </div>
+                </label>
+                <label className="wide">
+                  <span>Internal note · hidden from client</span>
+                  <textarea
+                    rows={3}
+                    value={editorDraft.note}
+                    onChange={(event) =>
+                      patchEntry(editorEntry.id, { note: event.target.value })
+                    }
+                    placeholder="Only the OZMO team can see this note"
+                  />
+                </label>
+              </div>
+
+              <section className="content-editor-items">
+                <header>
+                  <strong>Items</strong>
+                  <small>Add each short item separately</small>
+                </header>
+                {editorDraft.items.length > 0 && (
+                  <div>
+                    {editorDraft.items.map((item, index) => (
+                      <button
+                        type="button"
+                        key={`${item}-${index}`}
+                        onClick={() =>
+                          patchEntry(editorEntry.id, {
+                            items: editorDraft.items.filter(
+                              (_, itemIndex) => itemIndex !== index,
+                            ),
+                          })
+                        }
+                      >
+                        {item}
+                        <b>×</b>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="content-editor-item-add">
+                  <input
+                    maxLength={120}
+                    value={itemDrafts[editorEntry.id] ?? ""}
+                    onChange={(event) =>
+                      setItemDrafts((current) => ({
+                        ...current,
+                        [editorEntry.id]: event.target.value,
+                      }))
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        addItem(editorEntry);
+                      }
+                    }}
+                    placeholder="Add a short item"
+                  />
+                  <button type="button" onClick={() => addItem(editorEntry)}>
+                    Add item
+                  </button>
+                </div>
+              </section>
+
+              <footer>
+                <button
+                  className="button"
+                  type="button"
+                  onClick={() => void cancelEntryEditor()}
+                  disabled={busy === editorEntry.id}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="button button-primary"
+                  type="submit"
+                  disabled={
+                    busy === editorEntry.id || editorSaveState === "saved"
+                  }
+                >
+                  {editorSaveState === "saving"
+                    ? "Saving…"
+                    : editorSaveState === "error"
+                      ? "Try saving again"
+                      : editorSaveState === "saved"
+                        ? "Saved"
+                        : "Save content"}
+                </button>
+              </footer>
+            </form>
+          ) : (
+            <div className="content-editor-view">
+              <div className="content-editor-view-meta">
+                <span
+                  className={`shared-status shared-status-${editorEntry.status}`}
+                >
+                  {editorEntry.status === "draft"
+                    ? "Draft"
+                    : editorEntry.status === "shot"
+                      ? "Shot"
+                      : editorEntry.status === "production"
+                        ? "Production"
+                        : "Posted"}
+                </span>
+                <time>{editorEntry.date || "No date selected"}</time>
+              </div>
+              <section>
+                <small>Description</small>
+                <p>{editorEntry.description || "No description yet."}</p>
+              </section>
+              {editorEntry.reference && (
+                <section>
+                  <small>Reference</small>
+                  {referenceUrl(editorEntry.reference) ? (
+                    <a
+                      className="content-editor-reference-link"
+                      href={referenceUrl(editorEntry.reference) ?? undefined}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <span>{editorEntry.reference}</span>
+                      <ExternalLinkIcon />
+                    </a>
+                  ) : (
+                    <p>{editorEntry.reference}</p>
+                  )}
+                </section>
+              )}
+              {editorEntry.items.length > 0 && (
+                <section>
+                  <small>Items</small>
+                  <div className="content-editor-view-items">
+                    {editorEntry.items.map((item, index) => (
+                      <span key={`${item}-${index}`}>{item}</span>
+                    ))}
+                  </div>
+                </section>
+              )}
+              {editorEntry.note && (
+                <section className="internal-note">
+                  <small>Internal note · hidden from client</small>
+                  <p>{editorEntry.note}</p>
+                </section>
+              )}
+              <footer>
+                <button
+                  className="button"
+                  type="button"
+                  onClick={() => setEntryEditor(null)}
+                >
+                  Close
+                </button>
+                <button
+                  className="button button-primary"
+                  type="button"
+                  onClick={() =>
+                    setEntryEditor((current) =>
+                      current ? { ...current, mode: "edit" } : current,
+                    )
+                  }
+                >
+                  Edit content
+                </button>
+              </footer>
+            </div>
+          )}
+        </section>
       </div>
     );
   }
@@ -661,6 +1123,7 @@ export default function ContentPage({
             </div>
           )}
         </section>
+        {renderEntryEditor()}
       </div>
     );
 

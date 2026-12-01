@@ -235,8 +235,14 @@ test("ships monthly content folders with safe bilingual client sharing", async (
   assert.match(contentUi, /Move to next month/);
   assert.match(contentUi, /Add Extra/);
   assert.match(contentUi, /content-sheet/);
+  assert.match(contentUi, /content-editor-dialog/);
+  assert.match(contentUi, /dirtyEntryIds/);
+  assert.match(contentUi, /content-save-state/);
+  assert.match(contentUi, /Open reference in a new tab/);
   assert.match(sharedUi, /ozmo-content-language/);
   assert.match(sharedUi, /تم التصوير/);
   assert.match(staffUi, /\["content", "Content"/);
+  assert.match(staffUi, /sidebar-collapse-toggle/);
+  assert.match(staffUi, /ozmo-sidebar-collapsed/);
   assert.match(proxy, /\/api\/content\/share\//);
 });

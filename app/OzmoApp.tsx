@@ -6449,6 +6449,10 @@ function AppShell({
 }) {
   const [mobileNav, setMobileNav] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return window.localStorage.getItem("ozmo-sidebar-collapsed") === "true";
+  });
   const isAdmin = user.role === "admin";
   const canManageTickets = isAdmin || user.role === "account_manager" || user.role === "task_manager";
   const clientGroupStorageKey = `ozmo-sidebar-client-${isAdmin ? "admin" : "staff"}`;
@@ -6540,10 +6544,19 @@ function AppShell({
     });
   }
 
+  function toggleSidebar() {
+    setSidebarCollapsed((collapsed) => {
+      const next = !collapsed;
+      window.localStorage.setItem("ozmo-sidebar-collapsed", String(next));
+      return next;
+    });
+  }
+
   function renderNavItem([value, label, icon]: NavItem, nested = false) {
     return (
       <button
         key={value}
+        title={label}
         className={`${section === value ? "active" : ""} ${nested ? "nav-subitem" : ""}`}
         onClick={() => {
           onSection(value);
@@ -6567,7 +6580,7 @@ function AppShell({
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}>
       <aside className={`sidebar ${mobileNav ? "mobile-open" : ""}`}>
         <div className="sidebar-top">
           <button className="sidebar-brand-home" type="button" onClick={() => { onSection("home"); setMobileNav(false); }} aria-label="Go to overview">
@@ -6581,6 +6594,15 @@ function AppShell({
             <Icon name="close" />
           </button>
         </div>
+        <button
+          className="sidebar-collapse-toggle"
+          type="button"
+          onClick={toggleSidebar}
+          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+        >
+          <Icon name="arrow" size={15} />
+        </button>
         <nav>
           <span className="nav-label">Workspace</span>
           {primaryNav.map((item) => renderNavItem(item))}
@@ -6589,6 +6611,7 @@ function AppShell({
               type="button"
               className={`nav-group-toggle ${ticketSectionActive ? "group-active" : ""}`}
               aria-expanded={ticketNavOpen}
+              title="Tickets"
               onClick={toggleTicketNav}
             >
               <Icon name="ticket" />
@@ -6603,6 +6626,7 @@ function AppShell({
             type="button"
             className={`nav-group-toggle ${clientSectionActive ? "group-active" : ""}`}
             aria-expanded={clientNavOpen}
+            title="Client operations"
             onClick={toggleClientNav}
           >
             <Icon name="clients" />
@@ -6619,6 +6643,7 @@ function AppShell({
             href="https://docs.google.com/spreadsheets/d/1Bcivdx5MF3z3nxoMyg5rhGOx1Z1oE2mnB_7UASNdB7U/edit?usp=sharing"
             target="_blank"
             rel="noreferrer"
+            title="Team sheet"
           >
             <Icon name="activity" />
             <span>Team sheet</span>
