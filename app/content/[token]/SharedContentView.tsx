@@ -32,7 +32,7 @@ type Folder = {
   month: number;
   entries: Entry[];
 };
-type Tab = "all" | ContentType;
+type Tab = ContentType;
 type View = "grid" | "list";
 
 const MONTH_AR = [
@@ -250,7 +250,7 @@ export default function SharedContentView({ token }: { token: string }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [language, setLanguage] = useState<"en" | "ar">("ar");
-  const [tab, setTab] = useState<Tab>("all");
+  const [tab, setTab] = useState<Tab>("reel");
   const [view, setView] = useState<View>("grid");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
@@ -266,6 +266,14 @@ export default function SharedContentView({ token }: { token: string }) {
       if (!response.ok)
         throw new Error(payload.error || "Content unavailable.");
       setFolder(payload.folder);
+      const availableEntries = (payload.folder as Folder).entries;
+      if (!availableEntries.some((entry) => entry.contentType === "reel")) {
+        setTab(
+          availableEntries.some((entry) => entry.contentType === "post")
+            ? "post"
+            : "story",
+        );
+      }
     } catch (reason) {
       setError(
         reason instanceof Error ? reason.message : "Content unavailable.",
@@ -291,7 +299,6 @@ export default function SharedContentView({ token }: { token: string }) {
   const labels = ar
     ? {
         contentPlan: "خطة المحتوى",
-        all: "الكل",
         reels: "ريلز",
         stories: "ستوري",
         posts: "منشورات",
@@ -316,7 +323,6 @@ export default function SharedContentView({ token }: { token: string }) {
       }
     : {
         contentPlan: "Content plan",
-        all: "All content",
         reels: "Reels",
         stories: "Stories",
         posts: "Posts",
@@ -351,7 +357,7 @@ export default function SharedContentView({ token }: { token: string }) {
   }, [folder]);
   const entries = useMemo(() => {
     return (folder?.entries ?? [])
-      .filter((entry) => tab === "all" || entry.contentType === tab)
+      .filter((entry) => entry.contentType === tab)
       .sort((a, b) => a.displayOrder - b.displayOrder);
   }, [folder, tab]);
 
@@ -513,7 +519,6 @@ export default function SharedContentView({ token }: { token: string }) {
     );
 
   const tabs: Array<{ value: Tab; label: string; count: number }> = [
-    { value: "all", label: labels.all, count: counts.all },
     { value: "reel", label: labels.reels, count: counts.reel },
     { value: "post", label: labels.posts, count: counts.post },
     { value: "story", label: labels.stories, count: counts.story },
