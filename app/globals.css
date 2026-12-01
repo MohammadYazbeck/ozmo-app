@@ -7035,7 +7035,7 @@ textarea:focus {
 .scp-page button, .scp-page input, .scp-page select { font: inherit; }
 .scp-nav { height: 72px; background: var(--scp-surface); border-bottom: 1px solid var(--scp-line); }
 .scp-nav > div { display: flex; align-items: center; justify-content: space-between; width: min(1440px, 100%); height: 100%; margin-inline: auto; padding-inline: 32px; }
-.scp-nav img { width: auto; height: 48px; object-fit: contain; }
+.scp-nav img { width: auto; height: 58px; object-fit: contain; }
 .scp-nav button { min-width: 88px; min-height: 40px; padding-inline: 14px; color: #3f3f46; background: white; border: 1px solid var(--scp-line); border-radius: 9px; font-size: 12px; font-weight: 750; cursor: pointer; transition: background 180ms ease, border-color 180ms ease, color 180ms ease; }
 .scp-nav button:hover { color: var(--scp-orange-dark); background: var(--scp-orange-soft); border-color: #ffd5bd; }
 .scp-shell { width: min(1440px, 100%); margin-inline: auto; padding: 30px 32px 64px; }
@@ -7151,7 +7151,7 @@ textarea:focus {
 @media (max-width: 700px) {
   .scp-nav { height: 64px; }
   .scp-nav > div { padding-inline: 16px; }
-  .scp-nav img { height: 40px; }
+  .scp-nav img { height: 50px; }
   .scp-nav button { min-width: 76px; min-height: 38px; padding-inline: 11px; font-size: 11px; }
   .scp-shell { padding: 17px 16px 48px; }
   .scp-client-head { padding-bottom: 13px; }
