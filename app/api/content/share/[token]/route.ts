@@ -1,3 +1,4 @@
+import { displayContentCode } from "@/lib/content-code";
 import { ensureDatabase, getD1 } from "@/lib/db";
 
 export async function GET(_request: Request, context: { params: Promise<{ token: string }> }) {
@@ -6,17 +7,17 @@ export async function GET(_request: Request, context: { params: Promise<{ token:
   if (!/^[A-Za-z0-9_-]{20,80}$/.test(token)) return Response.json({ error: "Shared content not found." }, { status: 404 });
   const db = getD1();
   const folder = await db.prepare(
-    `SELECT f.id,c.name AS clientName,f.year,f.month
+    `SELECT f.id,c.name AS clientName,c.content_shortcut AS clientShortcut,f.year,f.month
      FROM content_folders f JOIN clients c ON c.id=f.client_id
      WHERE f.share_token=? AND f.sharing_enabled=1`,
-  ).bind(token).first<{ id: number; clientName: string; year: number; month: number }>();
+  ).bind(token).first<{ id: number; clientName: string; clientShortcut: string | null; year: number; month: number }>();
   if (!folder) return Response.json({ error: "This content link is unavailable." }, { status: 404 });
   const entries = await db.prepare(
-    `SELECT id,content_type,content_code,display_order,is_extra,extra_slot,content_date,
+    `SELECT id,content_type,content_code,sequence_number,display_order,is_extra,extra_slot,content_date,
             description,reference_value,status
      FROM content_entries WHERE folder_id=? ORDER BY content_type,is_extra,display_order,id`,
   ).bind(folder.id).all<{
-    id: number; content_type: string; content_code: string; display_order: number; is_extra: number;
+    id: number; content_type: string; content_code: string; sequence_number: number; display_order: number; is_extra: number;
     extra_slot: number | null; content_date: string | null; description: string; reference_value: string; status: string;
   }>();
   const ids = entries.results.map((entry) => entry.id);
@@ -29,7 +30,10 @@ export async function GET(_request: Request, context: { params: Promise<{ token:
       year: folder.year,
       month: folder.month,
       entries: entries.results.map((entry) => ({
-        id: String(entry.id), contentType: entry.content_type, code: entry.content_code,
+        id: String(entry.id), contentType: entry.content_type,
+        code: folder.clientShortcut
+          ? displayContentCode(folder.clientShortcut, folder.month, entry.content_type, entry.sequence_number, Boolean(entry.is_extra))
+          : entry.content_code,
         displayOrder: entry.display_order, isExtra: Boolean(entry.is_extra), extraSlot: entry.extra_slot,
         date: entry.content_date, description: entry.description, reference: entry.reference_value,
         status: entry.status, items: items.results.filter((item) => item.entry_id === entry.id).map((item) => item.item_text),

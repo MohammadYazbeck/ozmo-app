@@ -620,8 +620,8 @@ export default function SharedContentView({ token }: { token: string }) {
       </header>
       <div className="scp-shell">
         <section className="scp-client-head">
-          <span>{labels.contentPlan}</span>
-          <h1>{folder.clientName}</h1>
+          <h1>{labels.contentPlan}</h1>
+          <h2>{folder.clientName}</h2>
           <p>
             <Icon name="calendar" size={16} /> {monthName} {folder.year}
           </p>

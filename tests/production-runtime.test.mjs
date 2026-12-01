@@ -212,8 +212,9 @@ test("loads the complete report history for a selected team member", async () =>
 });
 
 test("ships monthly content folders with safe bilingual client sharing", async () => {
-  const [database, contentApi, sharedApi, contentUi, sharedUi, staffUi, proxy] = await Promise.all([
+  const [database, contentCode, contentApi, sharedApi, contentUi, sharedUi, staffUi, proxy] = await Promise.all([
     readFile(new URL("../lib/db.ts", import.meta.url), "utf8"),
+    readFile(new URL("../lib/content-code.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/content/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/content/share/[token]/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/ContentPage.tsx", import.meta.url), "utf8"),
@@ -230,6 +231,9 @@ test("ships monthly content folders with safe bilingual client sharing", async (
   assert.match(contentApi, /move_extra/);
   assert.match(contentApi, /randomBytes\(24\)/);
   assert.match(contentApi, /CLIENT_SHORTCUT_REQUIRED/);
+  assert.match(contentCode, /reel: "V"/);
+  assert.match(contentCode, /\$\{MONTHS\[month - 1\]\}-\$\{typeCode\(type\)\}/);
+  assert.doesNotMatch(contentCode, /displayContentCode[\s\S]*String\(year\)/);
   assert.doesNotMatch(sharedApi, /internal_note/);
   assert.match(sharedApi, /sharing_enabled=1/);
   assert.match(contentUi, /Move to next month/);

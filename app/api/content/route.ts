@@ -1,12 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { AuthError, authErrorResponse, requireUser } from "@/lib/auth";
+import { displayContentCode, storedContentCode } from "@/lib/content-code";
 import { ensureDatabase, getD1 } from "@/lib/db";
 
 const TYPES = new Set(["reel", "story", "post"]);
 const STATUSES = new Set(["draft", "shot", "production", "posted"]);
 const MANAGERS = new Set(["admin", "account_manager", "task_manager"]);
-const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-const TYPE_CODE: Record<string, string> = { reel: "R", story: "S", post: "P" };
 
 type EntryRow = {
   id: number; folder_id: number; content_type: string; content_code: string;
@@ -42,10 +41,6 @@ function token() {
   return randomBytes(24).toString("base64url");
 }
 
-function contentCode(shortcut: string, year: number, month: number, type: string, sequence: number, extra = false) {
-  return `${shortcut} ${MONTHS[month - 1]}${String(year).slice(-2)} ${TYPE_CODE[type]}${extra ? "X" : ""}${sequence}`;
-}
-
 function normalizedItems(value: unknown) {
   if (!Array.isArray(value)) return [];
   return value.map((item) => clean(item, 120, "Item")).filter(Boolean).slice(0, 30);
@@ -79,7 +74,10 @@ async function loadFolder(folderId: number) {
     shareUrl: `/content/${folder.shareToken}`,
     entries: entries.results.map((entry) => ({
       id: String(entry.id), folderId: String(entry.folder_id), contentType: entry.content_type,
-      code: entry.content_code, sequence: entry.sequence_number, displayOrder: entry.display_order,
+      code: typeof folder.clientShortcut === "string" && folder.clientShortcut
+        ? displayContentCode(folder.clientShortcut, Number(folder.month), entry.content_type, entry.sequence_number, Boolean(entry.is_extra))
+        : entry.content_code,
+      sequence: entry.sequence_number, displayOrder: entry.display_order,
       isExtra: Boolean(entry.is_extra), extraSlot: entry.extra_slot, date: entry.content_date,
       description: entry.description, reference: entry.reference_value, note: entry.internal_note,
       status: entry.status, createdAt: entry.created_at, updatedAt: entry.updated_at,
@@ -150,7 +148,7 @@ export async function POST(request: Request) {
         sequence = Number(next?.value ?? 1);
       }
       const order = await db.prepare("SELECT COALESCE(MAX(display_order),0)+1 AS value FROM content_entries WHERE folder_id=? AND content_type=? AND is_extra=?").bind(folderId, type, isExtra ? 1 : 0).first<{ value: number }>();
-      const code = contentCode(folder.shortcut, folder.year, folder.month, type, sequence, isExtra);
+      const code = storedContentCode(folder.shortcut, folder.year, folder.month, type, sequence, isExtra);
       const result = await db.prepare(
         `INSERT INTO content_entries (folder_id,content_type,content_code,sequence_number,display_order,is_extra,extra_slot,created_by_user_id)
          VALUES (?,?,?,?,?,?,?,?)`,
@@ -221,7 +219,7 @@ export async function PATCH(request: Request) {
       const order = await db.prepare("SELECT COALESCE(MAX(display_order),0)+1 AS value FROM content_entries WHERE folder_id=? AND content_type=? AND is_extra=0").bind(target.id, entry.content_type).first<{ value: number }>();
       const sequence = Number(next?.value ?? 1);
       await db.prepare("UPDATE content_entries SET folder_id=?,content_code=?,sequence_number=?,display_order=?,is_extra=0,extra_slot=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-        .bind(target.id, contentCode(entry.shortcut, year, month, entry.content_type, sequence), sequence, Number(order?.value ?? 1), entry.id).run();
+        .bind(target.id, storedContentCode(entry.shortcut, year, month, entry.content_type, sequence), sequence, Number(order?.value ?? 1), entry.id).run();
       return Response.json({ ok: true, sourceFolder: await loadFolder(entry.folder_id), targetFolder: await loadFolder(target.id) });
     }
     if (action === "share") {
