@@ -4878,6 +4878,11 @@ textarea:focus {
   background: #e6f6ed;
 }
 
+.content-sheet-select.status-rejected {
+  color: #a63e3e;
+  background: #fff0f0;
+}
+
 .content-sheet-item-list {
   display: flex;
   gap: 4px;
@@ -5026,6 +5031,11 @@ textarea:focus {
 .shared-status-posted {
   color: #17653f;
   background: #e4f2e8;
+}
+
+.shared-status-rejected {
+  color: #a63e3e;
+  background: #fff0f0;
 }
 
 @media (max-width: 760px) {
@@ -7086,6 +7096,7 @@ textarea:focus {
 .scp-status.is-shot { color: #8a5a08; background: #fff5d9; }
 .scp-status.is-production { color: #255e8b; background: #eaf4fb; }
 .scp-status.is-posted { color: #16794b; background: #e6f5ed; }
+.scp-status.is-rejected { color: #a63e3e; background: #fff0f0; }
 .scp-card-date { display: flex; align-items: center; gap: 7px; color: var(--scp-muted); font-size: 12px; }
 .scp-script { position: relative; max-height: 10.9em; overflow: hidden; padding-top: 16px; border-top: 1px solid var(--scp-line); transition: max-height 220ms ease; }
 .scp-script:not(.is-expanded)::after { position: absolute; inset: auto 0 0; height: 42px; content: ""; pointer-events: none; background: linear-gradient(transparent, white); }

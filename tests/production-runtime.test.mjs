@@ -258,3 +258,20 @@ test("ships monthly content folders with safe bilingual client sharing", async (
   assert.match(staffUi, /ozmo-sidebar-collapsed/);
   assert.match(proxy, /\/api\/content\/share\//);
 });
+
+test("supports rejected content rows with a preserving SQLite migration", async () => {
+  const [database, migration, contentApi, contentUi, sharedUi] = await Promise.all([
+    readFile(new URL("../lib/db.ts", import.meta.url), "utf8"),
+    readFile(new URL("../lib/content-status-migration.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/content/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/ContentPage.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/content/[token]/SharedContentView.tsx", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(database, /'posted','rejected'/);
+  assert.match(migration, /INSERT INTO "\$\{temporary\}"/);
+  assert.match(migration, /PRAGMA foreign_key_check/);
+  assert.match(contentApi, /"rejected"/);
+  assert.match(contentUi, /value="rejected">Rejected/);
+  assert.match(sharedUi, /rejected: "مرفوض"/);
+});

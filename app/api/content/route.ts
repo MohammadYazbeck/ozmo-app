@@ -4,7 +4,7 @@ import { displayContentCode, storedContentCode } from "@/lib/content-code";
 import { ensureDatabase, getD1 } from "@/lib/db";
 
 const TYPES = new Set(["reel", "story", "post"]);
-const STATUSES = new Set(["draft", "shot", "production", "posted"]);
+const STATUSES = new Set(["draft", "shot", "production", "posted", "rejected"]);
 const MANAGERS = new Set(["admin", "account_manager", "task_manager"]);
 
 type EntryRow = {

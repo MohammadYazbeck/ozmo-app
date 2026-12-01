@@ -32,7 +32,7 @@ type Entry = {
   description: string;
   reference: string;
   note: string;
-  status: "draft" | "shot" | "production" | "posted";
+  status: "draft" | "shot" | "production" | "posted" | "rejected";
   items: string[];
 };
 type FolderSummary = {
@@ -657,6 +657,7 @@ export default function ContentPage({
                         <option value="shot">Shot</option>
                         <option value="production">Production</option>
                         <option value="posted">Posted</option>
+                        <option value="rejected">Rejected</option>
                       </select>
                     </td>
                     <td>
@@ -785,6 +786,7 @@ export default function ContentPage({
                     <option value="shot">Shot</option>
                     <option value="production">Production</option>
                     <option value="posted">Posted</option>
+                    <option value="rejected">Rejected</option>
                   </select>
                 </label>
                 <label className="wide">
@@ -926,7 +928,9 @@ export default function ContentPage({
                       ? "Shot"
                       : editorEntry.status === "production"
                         ? "Production"
-                        : "Posted"}
+                        : editorEntry.status === "posted"
+                          ? "Posted"
+                          : "Rejected"}
                 </span>
                 <time>{editorEntry.date || "No date selected"}</time>
               </div>

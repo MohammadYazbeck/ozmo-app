@@ -11,7 +11,7 @@ import {
 } from "react";
 
 type ContentType = "reel" | "story" | "post";
-type Status = "draft" | "shot" | "production" | "posted";
+type Status = "draft" | "shot" | "production" | "posted" | "rejected";
 type Entry = {
   id: string;
   contentType: ContentType;
@@ -307,6 +307,7 @@ export default function SharedContentView({ token }: { token: string }) {
         shot: "تم التصوير",
         production: "قيد الإنتاج",
         posted: "تم النشر",
+        rejected: "مرفوض",
         extra: "إضافي",
         noDate: "لم يحدد تاريخ",
         reference: "المرجع",
@@ -331,6 +332,7 @@ export default function SharedContentView({ token }: { token: string }) {
         shot: "Shot",
         production: "Production",
         posted: "Published",
+        rejected: "Rejected",
         extra: "Extra",
         noDate: "No date selected",
         reference: "Reference",

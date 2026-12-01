@@ -158,7 +158,7 @@ async function initializeDatabase(): Promise<void> {
       description TEXT NOT NULL DEFAULT '',
       reference_value TEXT NOT NULL DEFAULT '',
       internal_note TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','shot','production','posted')),
+      status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','shot','production','posted','rejected')),
       created_by_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
