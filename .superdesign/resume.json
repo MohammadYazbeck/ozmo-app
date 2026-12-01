@@ -31,6 +31,55 @@
         }
       },
       "updatedAt": "2026-09-27T12:28:24.000Z"
+    },
+    "content-sheet-editor": {
+      "targetKind": "existing-ui",
+      "projectId": "c04e9c98-0671-4d56-a60f-b85900d224ec",
+      "activeDraftId": "de82a9ea-c461-4508-b602-6605f49fd2d6",
+      "designSystemPath": ".superdesign/design-system.md",
+      "referenceIds": [
+        "public-ozmo-brand.png"
+      ],
+      "brandAssets": {
+        "logo": {
+          "assetKey": "public-ozmo-brand.png",
+          "url": "https://vgbujcuwptvheqijyjbe.supabase.co/storage/v1/object/public/hmac-uploads/projects/c04e9c98-0671-4d56-a60f-b85900d224ec/brand-assets/public-ozmo-brand.png/ozmo-brand.png",
+          "sourcePath": "public/ozmo-brand.png"
+        }
+      },
+      "contextFiles": [
+        ".superdesign/design-system.md",
+        ".superdesign/init/theme.md",
+        "app/ContentPage.tsx",
+        "app/OzmoApp.tsx:6425:6651",
+        "app/OzmoApp.tsx:6920:6932",
+        "app/globals.css:1:90",
+        "app/globals.css:5048:5053",
+        "app/globals.css:5079:5205"
+      ],
+      "fingerprints": {
+        ".superdesign/design-system.md": "04544ed928b3755689dfb560d18803e06f743a055011bd1366d3c9eb53819e94",
+        ".superdesign/init/theme.md": "d66501d61fcbcc7ac6afe7cd0f1073f1a32b38846462f35688cb57cc11175207",
+        "app/ContentPage.tsx": "547a7f789f6391be749801d93580ef24e7436808ef70863b03a7bbb7fc49414b",
+        "app/OzmoApp.tsx": "6a5ace8d3936bdbdefe7d2fe5f667b87c1ec3039f17ee489aa1236d6f00f5ab1",
+        "app/globals.css": "ba4d9a160431ba8e3284df289d5844bd8ba6d36bcf02f39a3a7b91a4df814423"
+      },
+      "components": [
+        {
+          "name": "AppShell",
+          "id": "5c5a344a-44c2-4988-9f7d-a7d27f7e950c",
+          "sourcePath": "app/OzmoApp.tsx",
+          "logoAssetKey": "public-ozmo-brand.png"
+        }
+      ],
+      "drafts": {
+        "de82a9ea-c461-4508-b602-6605f49fd2d6": {
+          "title": "OZMO Content Sheet Editor",
+          "visualDirection": "compact editable spreadsheet with sticky headers and OZMO styling",
+          "currentVersion": 1
+        }
+      },
+      "updatedAt": "2026-12-01T09:42:00.000Z"
     }
   }
 }

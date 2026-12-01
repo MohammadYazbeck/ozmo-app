@@ -234,6 +234,7 @@ test("ships monthly content folders with safe bilingual client sharing", async (
   assert.match(sharedApi, /sharing_enabled=1/);
   assert.match(contentUi, /Move to next month/);
   assert.match(contentUi, /Add Extra/);
+  assert.match(contentUi, /content-sheet/);
   assert.match(sharedUi, /ozmo-content-language/);
   assert.match(sharedUi, /تم التصوير/);
   assert.match(staffUi, /\["content", "Content"/);
