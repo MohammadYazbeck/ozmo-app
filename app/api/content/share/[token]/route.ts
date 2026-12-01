@@ -7,10 +7,12 @@ export async function GET(_request: Request, context: { params: Promise<{ token:
   if (!/^[A-Za-z0-9_-]{20,80}$/.test(token)) return Response.json({ error: "Shared content not found." }, { status: 404 });
   const db = getD1();
   const folder = await db.prepare(
-    `SELECT f.id,c.name AS clientName,c.content_shortcut AS clientShortcut,f.year,f.month
+    `SELECT f.id,c.name AS clientName,c.content_shortcut AS clientShortcut,
+            l.updated_at AS logoUpdatedAt,f.year,f.month
      FROM content_folders f JOIN clients c ON c.id=f.client_id
+     LEFT JOIN client_logos l ON l.client_id=c.id
      WHERE f.share_token=? AND f.sharing_enabled=1`,
-  ).bind(token).first<{ id: number; clientName: string; clientShortcut: string | null; year: number; month: number }>();
+  ).bind(token).first<{ id: number; clientName: string; clientShortcut: string | null; logoUpdatedAt: string | null; year: number; month: number }>();
   if (!folder) return Response.json({ error: "This content link is unavailable." }, { status: 404 });
   const entries = await db.prepare(
     `SELECT id,content_type,content_code,sequence_number,display_order,is_extra,extra_slot,content_date,
@@ -27,6 +29,9 @@ export async function GET(_request: Request, context: { params: Promise<{ token:
   return Response.json({
     folder: {
       clientName: folder.clientName,
+      logoUrl: folder.logoUpdatedAt
+        ? `/api/content/share/${encodeURIComponent(token)}/logo?v=${encodeURIComponent(folder.logoUpdatedAt)}`
+        : null,
       year: folder.year,
       month: folder.month,
       entries: entries.results.map((entry) => ({

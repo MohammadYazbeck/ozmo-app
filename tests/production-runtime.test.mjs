@@ -212,11 +212,12 @@ test("loads the complete report history for a selected team member", async () =>
 });
 
 test("ships monthly content folders with safe bilingual client sharing", async () => {
-  const [database, contentCode, contentApi, sharedApi, contentUi, sharedUi, staffUi, proxy] = await Promise.all([
+  const [database, contentCode, contentApi, sharedApi, sharedLogoApi, contentUi, sharedUi, staffUi, proxy] = await Promise.all([
     readFile(new URL("../lib/db.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/content-code.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/content/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/content/share/[token]/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/content/share/[token]/logo/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/ContentPage.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/content/[token]/SharedContentView.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/OzmoApp.tsx", import.meta.url), "utf8"),
@@ -236,6 +237,9 @@ test("ships monthly content folders with safe bilingual client sharing", async (
   assert.doesNotMatch(contentCode, /displayContentCode[\s\S]*String\(year\)/);
   assert.doesNotMatch(sharedApi, /internal_note/);
   assert.match(sharedApi, /sharing_enabled=1/);
+  assert.match(sharedApi, /logoUpdatedAt/);
+  assert.match(sharedLogoApi, /sharing_enabled=1/);
+  assert.match(sharedLogoApi, /Content-Type": "image\/png/);
   assert.match(contentUi, /Move to next month/);
   assert.match(contentUi, /Add Extra/);
   assert.match(contentUi, /content-sheet/);
@@ -245,9 +249,10 @@ test("ships monthly content folders with safe bilingual client sharing", async (
   assert.match(contentUi, /Open reference in a new tab/);
   assert.match(sharedUi, /ozmo-content-language/);
   assert.match(sharedUi, /تم التصوير/);
-  assert.match(sharedUi, /navigator\.clipboard\.writeText/);
-  assert.match(sharedUi, /scp-mobile-filter-toggle/);
+  assert.doesNotMatch(sharedUi, /navigator\.clipboard\.writeText/);
+  assert.doesNotMatch(sharedUi, /scp-mobile-filter-toggle/);
   assert.match(sharedUi, /MarkdownContent/);
+  assert.match(sharedUi, /scp-client-logo/);
   assert.match(staffUi, /\["content", "Content"/);
   assert.match(staffUi, /sidebar-collapse-toggle/);
   assert.match(staffUi, /ozmo-sidebar-collapsed/);

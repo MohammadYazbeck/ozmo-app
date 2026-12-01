@@ -27,12 +27,12 @@ type Entry = {
 };
 type Folder = {
   clientName: string;
+  logoUrl?: string | null;
   year: number;
   month: number;
   entries: Entry[];
 };
 type Tab = "all" | ContentType;
-type Sort = "order" | "newest" | "oldest";
 type View = "grid" | "list";
 
 const MONTH_AR = [
@@ -55,17 +55,7 @@ function Icon({
   size = 18,
 }: {
   name:
-    | "calendar"
-    | "search"
-    | "filter"
-    | "grid"
-    | "list"
-    | "copy"
-    | "check"
-    | "chevron"
-    | "refresh"
-    | "external"
-    | "empty";
+    "calendar" | "grid" | "list" | "chevron" | "refresh" | "external" | "empty";
   size?: number;
 }) {
   const paths: Record<typeof name, ReactNode> = {
@@ -75,13 +65,6 @@ function Icon({
         <path d="M16 3v4M8 3v4M3 10h18" />
       </>
     ),
-    search: (
-      <>
-        <circle cx="11" cy="11" r="7" />
-        <path d="m20 20-4-4" />
-      </>
-    ),
-    filter: <path d="M4 6h16M7 12h10M10 18h4" />,
     grid: (
       <>
         <rect x="3" y="3" width="7" height="7" rx="1" />
@@ -96,13 +79,6 @@ function Icon({
         <path d="M4 6h.01M4 12h.01M4 18h.01" />
       </>
     ),
-    copy: (
-      <>
-        <rect x="8" y="8" width="11" height="11" rx="2" />
-        <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
-      </>
-    ),
-    check: <path d="m5 12 4 4L19 6" />,
     chevron: <path d="m8 10 4 4 4-4" />,
     refresh: (
       <>
@@ -275,13 +251,8 @@ export default function SharedContentView({ token }: { token: string }) {
   const [loading, setLoading] = useState(true);
   const [language, setLanguage] = useState<"en" | "ar">("ar");
   const [tab, setTab] = useState<Tab>("all");
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState<"all" | Status>("all");
-  const [sort, setSort] = useState<Sort>("order");
   const [view, setView] = useState<View>("grid");
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [copied, setCopied] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -325,12 +296,6 @@ export default function SharedContentView({ token }: { token: string }) {
         stories: "ستوري",
         posts: "منشورات",
         total: "إجمالي المحتوى",
-        search: "ابحث في المحتوى",
-        filters: "التصفية والترتيب",
-        allStatuses: "كل الحالات",
-        order: "الترتيب الأساسي",
-        newest: "الأحدث أولاً",
-        oldest: "الأقدم أولاً",
         draft: "مسودة",
         shot: "تم التصوير",
         production: "قيد الإنتاج",
@@ -341,11 +306,9 @@ export default function SharedContentView({ token }: { token: string }) {
         items: "العناصر",
         readMore: "عرض النص كاملاً",
         showLess: "عرض أقل",
-        copy: "نسخ النص",
-        copied: "تم النسخ",
         empty: "لا يوجد محتوى مضاف بعد",
-        noResults: "لا توجد نتائج مطابقة",
-        noResultsCopy: "جرّب تغيير البحث أو عوامل التصفية.",
+        noResults: "لا يوجد محتوى في هذا القسم",
+        noResultsCopy: "اختر نوع محتوى آخر لعرضه.",
         retry: "إعادة المحاولة",
         unavailable: "الرابط غير متاح",
         language: "English",
@@ -358,12 +321,6 @@ export default function SharedContentView({ token }: { token: string }) {
         stories: "Stories",
         posts: "Posts",
         total: "Total content",
-        search: "Search content",
-        filters: "Filters and sorting",
-        allStatuses: "All statuses",
-        order: "Default order",
-        newest: "Newest first",
-        oldest: "Oldest first",
         draft: "Draft",
         shot: "Shot",
         production: "Production",
@@ -374,11 +331,9 @@ export default function SharedContentView({ token }: { token: string }) {
         items: "Items",
         readMore: "Read full text",
         showLess: "Show less",
-        copy: "Copy text",
-        copied: "Copied",
         empty: "No content has been added yet",
-        noResults: "No matching content",
-        noResultsCopy: "Try changing your search or filters.",
+        noResults: "No content in this category",
+        noResultsCopy: "Choose another content type to view it.",
         retry: "Try again",
         unavailable: "Link unavailable",
         language: "العربية",
@@ -395,27 +350,10 @@ export default function SharedContentView({ token }: { token: string }) {
     };
   }, [folder]);
   const entries = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase(ar ? "ar" : "en");
-    const result = (folder?.entries ?? []).filter(
-      (entry) =>
-        (tab === "all" || entry.contentType === tab) &&
-        (status === "all" || entry.status === status) &&
-        (!needle ||
-          [entry.code, entry.description, entry.reference, ...entry.items]
-            .join(" ")
-            .toLocaleLowerCase(ar ? "ar" : "en")
-            .includes(needle)),
-    );
-    return [...result].sort((a, b) => {
-      if (sort === "order") return a.displayOrder - b.displayOrder;
-      if (!a.date && !b.date) return a.displayOrder - b.displayOrder;
-      if (!a.date) return 1;
-      if (!b.date) return -1;
-      return sort === "newest"
-        ? b.date.localeCompare(a.date)
-        : a.date.localeCompare(b.date);
-    });
-  }, [ar, folder, query, sort, status, tab]);
+    return (folder?.entries ?? [])
+      .filter((entry) => tab === "all" || entry.contentType === tab)
+      .sort((a, b) => a.displayOrder - b.displayOrder);
+  }, [folder, tab]);
 
   const monthName = folder
     ? ar
@@ -437,18 +375,6 @@ export default function SharedContentView({ token }: { token: string }) {
       else next.add(id);
       return next;
     });
-  }
-  async function copyText(entry: Entry) {
-    try {
-      await navigator.clipboard.writeText(entry.description);
-      setCopied(entry.id);
-      window.setTimeout(
-        () => setCopied((current) => (current === entry.id ? "" : current)),
-        1800,
-      );
-    } catch {
-      setCopied("");
-    }
   }
   const statusLabel = (value: Status) => labels[value];
   const typeLabel = (value: ContentType) =>
@@ -525,25 +451,15 @@ export default function SharedContentView({ token }: { token: string }) {
             </div>
           </div>
         )}
-        {entry.description && (
+        {isLong && (
           <footer className="scp-card-actions">
-            {isLong && (
-              <button
-                type="button"
-                onClick={() => toggleExpanded(entry.id)}
-                aria-expanded={isExpanded}
-              >
-                {isExpanded ? labels.showLess : labels.readMore}
-                <Icon name="chevron" size={16} />
-              </button>
-            )}
             <button
               type="button"
-              className={copied === entry.id ? "is-copied" : ""}
-              onClick={() => void copyText(entry)}
+              onClick={() => toggleExpanded(entry.id)}
+              aria-expanded={isExpanded}
             >
-              <Icon name={copied === entry.id ? "check" : "copy"} size={16} />
-              {copied === entry.id ? labels.copied : labels.copy}
+              {isExpanded ? labels.showLess : labels.readMore}
+              <Icon name="chevron" size={16} />
             </button>
           </footer>
         )}
@@ -620,11 +536,24 @@ export default function SharedContentView({ token }: { token: string }) {
       </header>
       <div className="scp-shell">
         <section className="scp-client-head">
-          <h1>{labels.contentPlan}</h1>
-          <h2>{folder.clientName}</h2>
-          <p>
-            <Icon name="calendar" size={16} /> {monthName} {folder.year}
-          </p>
+          {folder.logoUrl && (
+            <div className="scp-client-logo">
+              <Image
+                src={folder.logoUrl}
+                alt={`${folder.clientName} logo`}
+                width={120}
+                height={80}
+                unoptimized
+              />
+            </div>
+          )}
+          <div className="scp-client-copy">
+            <span>{labels.contentPlan}</span>
+            <h1>{folder.clientName}</h1>
+            <p>
+              <Icon name="calendar" size={16} /> {monthName} {folder.year}
+            </p>
+          </div>
         </section>
         <section className="scp-overview" aria-label={labels.total}>
           <div>
@@ -664,65 +593,23 @@ export default function SharedContentView({ token }: { token: string }) {
               </button>
             ))}
           </div>
-          <button
-            className="scp-mobile-filter-toggle"
-            type="button"
-            aria-expanded={filtersOpen}
-            onClick={() => setFiltersOpen((open) => !open)}
-          >
-            <Icon name="filter" size={18} />
-            {labels.filters}
-            <Icon name="chevron" size={16} />
-          </button>
-          <div className={`scp-controls ${filtersOpen ? "is-open" : ""}`}>
-            <label className="scp-search">
-              <Icon name="search" size={17} />
-              <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={labels.search}
-              />
-            </label>
-            <select
-              value={status}
-              onChange={(event) =>
-                setStatus(event.target.value as "all" | Status)
-              }
-              aria-label={labels.filters}
+          <div className="scp-view-toggle" aria-label="View" role="group">
+            <button
+              type="button"
+              className={view === "grid" ? "active" : ""}
+              onClick={() => setView("grid")}
+              aria-label="Grid view"
             >
-              <option value="all">{labels.allStatuses}</option>
-              <option value="draft">{labels.draft}</option>
-              <option value="shot">{labels.shot}</option>
-              <option value="production">{labels.production}</option>
-              <option value="posted">{labels.posted}</option>
-            </select>
-            <select
-              value={sort}
-              onChange={(event) => setSort(event.target.value as Sort)}
-              aria-label={labels.order}
+              <Icon name="grid" size={17} />
+            </button>
+            <button
+              type="button"
+              className={view === "list" ? "active" : ""}
+              onClick={() => setView("list")}
+              aria-label="List view"
             >
-              <option value="order">{labels.order}</option>
-              <option value="newest">{labels.newest}</option>
-              <option value="oldest">{labels.oldest}</option>
-            </select>
-            <div className="scp-view-toggle" aria-label="View" role="group">
-              <button
-                type="button"
-                className={view === "grid" ? "active" : ""}
-                onClick={() => setView("grid")}
-                aria-label="Grid view"
-              >
-                <Icon name="grid" size={17} />
-              </button>
-              <button
-                type="button"
-                className={view === "list" ? "active" : ""}
-                onClick={() => setView("list")}
-                aria-label="List view"
-              >
-                <Icon name="list" size={18} />
-              </button>
-            </div>
+              <Icon name="list" size={18} />
+            </button>
           </div>
         </section>
         {entries.length > 0 ? (
