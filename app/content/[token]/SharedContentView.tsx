@@ -362,6 +362,14 @@ export default function SharedContentView({ token }: { token: string }) {
       .filter((entry) => entry.contentType === tab)
       .sort((a, b) => a.displayOrder - b.displayOrder);
   }, [folder, tab]);
+  const regularEntries = useMemo(
+    () => entries.filter((entry) => !entry.isExtra),
+    [entries],
+  );
+  const extraEntries = useMemo(
+    () => entries.filter((entry) => entry.isExtra),
+    [entries],
+  );
 
   const monthName = folder
     ? ar
@@ -430,7 +438,9 @@ export default function SharedContentView({ token }: { token: string }) {
           </time>
         </div>
         {(parts.body || (!parts.title && entry.description)) && (
-          <section className={`scp-script ${isExpanded ? "is-expanded" : ""}`}>
+          <section
+            className={`scp-script ${isLong ? "is-long" : ""} ${isExpanded ? "is-expanded" : ""}`}
+          >
             <div className="scp-script-content">
               <MarkdownContent text={parts.body || entry.description} />
             </div>
@@ -619,20 +629,33 @@ export default function SharedContentView({ token }: { token: string }) {
             </button>
           </div>
         </section>
-        {entries.length > 0 ? (
+        {regularEntries.length > 0 ? (
           <section
             className={`scp-content ${view === "list" ? "is-list" : "is-grid"}`}
             aria-live="polite"
           >
-            {entries.map(card)}
+            {regularEntries.map(card)}
           </section>
-        ) : (
+        ) : extraEntries.length === 0 ? (
           <section className="scp-empty">
             <Icon name="empty" size={25} />
             <strong>
               {folder.entries.length === 0 ? labels.empty : labels.noResults}
             </strong>
             {folder.entries.length > 0 && <p>{labels.noResultsCopy}</p>}
+          </section>
+        ) : null}
+        {extraEntries.length > 0 && (
+          <section className="scp-extras-section" aria-live="polite">
+            <header className="scp-extras-heading">
+              <h2>{labels.extra}</h2>
+              <span>{extraEntries.length}</span>
+            </header>
+            <div
+              className={`scp-content ${view === "list" ? "is-list" : "is-grid"}`}
+            >
+              {extraEntries.map(card)}
+            </div>
           </section>
         )}
       </div>

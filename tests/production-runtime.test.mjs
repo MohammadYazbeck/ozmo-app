@@ -253,6 +253,8 @@ test("ships monthly content folders with safe bilingual client sharing", async (
   assert.doesNotMatch(sharedUi, /scp-mobile-filter-toggle/);
   assert.match(sharedUi, /MarkdownContent/);
   assert.match(sharedUi, /scp-client-logo/);
+  assert.match(sharedUi, /scp-script.*is-long/);
+  assert.match(sharedUi, /scp-extras-section/);
   assert.match(staffUi, /\["content", "Content"/);
   assert.match(staffUi, /sidebar-collapse-toggle/);
   assert.match(staffUi, /ozmo-sidebar-collapsed/);
