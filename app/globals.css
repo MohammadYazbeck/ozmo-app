@@ -7050,8 +7050,8 @@ textarea:focus {
 .scp-nav button:hover { color: var(--scp-orange-dark); background: var(--scp-orange-soft); border-color: #ffd5bd; }
 .scp-shell { width: min(1440px, 100%); margin-inline: auto; padding: 30px 32px 64px; }
 .scp-client-head { display: flex; align-items: center; justify-content: flex-start; gap: 18px; padding-block: 0 22px; text-align: start; }
-.scp-client-logo { display: grid; place-items: center; width: 82px; height: 82px; flex: 0 0 auto; padding: 8px; overflow: hidden; background: white; border: 1px solid var(--scp-line); border-radius: 14px; }
-.scp-client-logo img { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; }
+.scp-client-logo { display: grid; place-items: center; width: 82px; height: 82px; flex: 0 0 82px; padding: 8px; overflow: hidden; background: white; border: 1px solid var(--scp-line); border-radius: 14px; }
+.scp-client-logo img { display: block; width: 100% !important; height: 100% !important; min-width: 0; min-height: 0; object-fit: contain; object-position: center; }
 .scp-client-copy { display: grid; justify-items: start; min-width: 0; }
 .scp-client-copy > span { margin-bottom: 5px; color: var(--scp-orange-dark); font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
 .scp-client-head h1 { margin: 0; color: var(--scp-ink); font-size: clamp(30px, 3vw, 36px); line-height: 1.15; letter-spacing: -.04em; }
@@ -7173,7 +7173,7 @@ textarea:focus {
   .scp-shell { padding: 17px 16px 48px; }
   .scp-client-head { padding-bottom: 13px; }
   .scp-client-head { gap: 12px; }
-  .scp-client-logo { width: 62px; height: 62px; padding: 6px; border-radius: 11px; }
+  .scp-client-logo { width: 62px; height: 62px; flex-basis: 62px; padding: 6px; border-radius: 11px; }
   .scp-extras-section { margin-top: 25px; padding-top: 18px; }
   .scp-client-copy > span { margin-bottom: 3px; font-size: 10px; }
   .scp-client-head h1 { font-size: 28px; }
