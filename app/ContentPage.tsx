@@ -117,9 +117,17 @@ export default function ContentPage({
   userRole: Role;
   clients: Client[];
 }) {
-  const canCreateFolder = ["admin", "account_manager", "task_manager"].includes(
-    userRole,
-  );
+  const canCreateFolder = [
+    "admin",
+    "account_manager",
+    "task_manager",
+    "content_manager",
+  ].includes(userRole);
+  const canManageSharing = [
+    "admin",
+    "account_manager",
+    "task_manager",
+  ].includes(userRole);
   const [folders, setFolders] = useState<FolderSummary[]>([]);
   const [folder, setFolder] = useState<Folder | null>(null);
   const [tab, setTab] = useState<Entry["contentType"]>("reel");
@@ -1021,7 +1029,7 @@ export default function ContentPage({
               {MONTHS[folder.month - 1]} {folder.year}
             </p>
           </div>
-          {canCreateFolder && (
+          {canManageSharing && (
             <div className="content-share-actions">
               <span className={folder.sharingEnabled ? "active" : ""}>
                 {folder.sharingEnabled ? "Shared" : "Private"}

@@ -17,7 +17,6 @@ test("uses a production Next.js runtime instead of a local Worker preview", asyn
   assert.match(databaseDriver, /from "node:sqlite"/);
   assert.doesNotMatch(databaseDriver, /cloudflare:workers/);
 });
-
 test("ships a persistent Hostinger Docker deployment", async () => {
   const [dockerfile, compose, environment, health] = await Promise.all([
     readFile(new URL("../Dockerfile", import.meta.url), "utf8"),
@@ -232,6 +231,9 @@ test("ships monthly content folders with safe bilingual client sharing", async (
   assert.match(contentApi, /move_extra/);
   assert.match(contentApi, /randomBytes\(24\)/);
   assert.match(contentApi, /CLIENT_SHORTCUT_REQUIRED/);
+  assert.match(contentApi, /CONTENT_CREATORS[\s\S]*content_manager/);
+  assert.match(contentUi, /canCreateFolder[\s\S]*content_manager/);
+  assert.match(contentUi, /canManageSharing/);
   assert.match(contentCode, /reel: "V"/);
   assert.match(contentCode, /\$\{MONTHS\[month - 1\]\}-\$\{typeCode\(type\)\}/);
   assert.doesNotMatch(contentCode, /displayContentCode[\s\S]*String\(year\)/);
@@ -277,3 +279,4 @@ test("supports rejected content rows with a preserving SQLite migration", async 
   assert.match(contentUi, /value="rejected">Rejected/);
   assert.match(sharedUi, /rejected: "مرفوض"/);
 });
+

@@ -5,6 +5,7 @@ import { ensureDatabase, getD1 } from "@/lib/db";
 
 const TYPES = new Set(["reel", "story", "post"]);
 const STATUSES = new Set(["draft", "shot", "production", "posted", "rejected"]);
+const CONTENT_CREATORS = new Set(["admin", "account_manager", "task_manager", "content_manager"]);
 const MANAGERS = new Set(["admin", "account_manager", "task_manager"]);
 
 type EntryRow = {
@@ -19,7 +20,6 @@ function id(value: unknown, label: string) {
   if (!Number.isSafeInteger(result) || result < 1) throw new AuthError(400, "INVALID_CONTENT_ID", `Choose a valid ${label}.`);
   return result;
 }
-
 function clean(value: unknown, maximum: number, label: string) {
   if (value == null) return "";
   if (typeof value !== "string") throw new AuthError(400, "INVALID_CONTENT_FIELD", `${label} is invalid.`);
@@ -115,7 +115,7 @@ export async function POST(request: Request) {
     const action = clean(body.action, 40, "Action");
     const db = getD1();
     if (action === "create_folder") {
-      if (!MANAGERS.has(user.role)) throw new AuthError(403, "CONTENT_MANAGER_REQUIRED", "Only administrators, account managers and task managers can create monthly folders.");
+      if (!CONTENT_CREATORS.has(user.role)) throw new AuthError(403, "CONTENT_MANAGER_REQUIRED", "Only administrators, account managers, task managers and content managers can create monthly folders.");
       const clientId = id(body.clientId, "client");
       const { year, month } = period(body.year, body.month);
       const client = await db.prepare("SELECT id,content_shortcut FROM clients WHERE id=? AND is_active=1").bind(clientId).first<{ id: number; content_shortcut: string | null }>();
@@ -246,3 +246,4 @@ export async function DELETE(request: Request) {
     return Response.json({ ok: true, folder: await loadFolder(entry.folder_id) });
   } catch (error) { return authErrorResponse(error); }
 }
+
