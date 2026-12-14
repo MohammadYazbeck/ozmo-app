@@ -11,7 +11,7 @@ const MANAGERS = new Set(["admin", "account_manager", "task_manager"]);
 type EntryRow = {
   id: number; folder_id: number; content_type: string; content_code: string;
   sequence_number: number; display_order: number; is_extra: number; extra_slot: number | null;
-  content_date: string | null; description: string; reference_value: string;
+  content_date: string | null; description: string; caption: string; reference_value: string; drive_url: string;
   internal_note: string; status: string; created_at: string; updated_at: string;
 };
 
@@ -46,6 +46,16 @@ function normalizedItems(value: unknown) {
   return value.map((item) => clean(item, 120, "Item")).filter(Boolean).slice(0, 30);
 }
 
+function optionalUrl(value: unknown, label: string) {
+  const result = clean(value, 2048, label);
+  if (!result) return "";
+  try {
+    const url = new URL(result);
+    if (url.protocol === "http:" || url.protocol === "https:") return url.toString();
+  } catch {}
+  throw new AuthError(400, "INVALID_CONTENT_URL", `${label} must be a valid web link.`);
+}
+
 async function loadFolder(folderId: number) {
   const db = getD1();
   const folder = await db.prepare(
@@ -57,7 +67,7 @@ async function loadFolder(folderId: number) {
   if (!folder) throw new AuthError(404, "CONTENT_FOLDER_NOT_FOUND", "That content folder was not found.");
   const entries = await db.prepare(
     `SELECT id,folder_id,content_type,content_code,sequence_number,display_order,is_extra,extra_slot,
-            content_date,description,reference_value,internal_note,status,created_at,updated_at
+            content_date,description,caption,reference_value,drive_url,internal_note,status,created_at,updated_at
      FROM content_entries WHERE folder_id=?
      ORDER BY content_type,is_extra,display_order,id`,
   ).bind(folderId).all<EntryRow>();
@@ -79,7 +89,8 @@ async function loadFolder(folderId: number) {
         : entry.content_code,
       sequence: entry.sequence_number, displayOrder: entry.display_order,
       isExtra: Boolean(entry.is_extra), extraSlot: entry.extra_slot, date: entry.content_date,
-      description: entry.description, reference: entry.reference_value, note: entry.internal_note,
+      description: entry.description, caption: entry.caption, reference: entry.reference_value,
+      driveLink: entry.drive_url, note: entry.internal_note,
       status: entry.status, createdAt: entry.created_at, updatedAt: entry.updated_at,
       items: items.results.filter((item) => item.entry_id === entry.id).map((item) => item.item_text),
     })),
@@ -177,8 +188,8 @@ export async function PATCH(request: Request) {
       if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new AuthError(400, "INVALID_CONTENT_DATE", "Choose a valid date.");
       const items = normalizedItems(body.items);
       const statements: D1PreparedStatement[] = [
-        db.prepare("UPDATE content_entries SET content_date=?,description=?,reference_value=?,internal_note=?,status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-          .bind(date || null, clean(body.description, 2000, "Description"), clean(body.reference, 2048, "Reference"), clean(body.note, 2000, "Note"), status, entryId),
+        db.prepare("UPDATE content_entries SET content_date=?,description=?,caption=?,reference_value=?,drive_url=?,internal_note=?,status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+          .bind(date || null, clean(body.description, 4000, "Description"), clean(body.caption, 4000, "Caption"), clean(body.reference, 2048, "Reference"), optionalUrl(body.driveLink, "Drive link"), clean(body.note, 2000, "Note"), status, entryId),
         db.prepare("DELETE FROM content_entry_items WHERE entry_id=?").bind(entryId),
         ...items.map((item, index) => db.prepare("INSERT INTO content_entry_items (entry_id,item_text,display_order) VALUES (?,?,?)").bind(entryId, item, index)),
       ];
@@ -235,11 +246,19 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    await requireUser(request);
+    const user = await requireUser(request);
     await ensureDatabase();
     const body = await request.json().catch(() => null) as Record<string, unknown> | null;
-    const entryId = id(body?.entryId, "content row");
     const db = getD1();
+    if (body?.folderId !== undefined) {
+      if (user.role !== "admin") throw new AuthError(403, "ADMIN_REQUIRED", "Only administrators can delete content folders.");
+      const folderId = id(body.folderId, "content folder");
+      const folder = await db.prepare("SELECT id FROM content_folders WHERE id=?").bind(folderId).first<{ id: number }>();
+      if (!folder) throw new AuthError(404, "CONTENT_FOLDER_NOT_FOUND", "That content folder was not found.");
+      await db.prepare("DELETE FROM content_folders WHERE id=?").bind(folderId).run();
+      return Response.json({ ok: true, deletedFolderId: String(folderId) });
+    }
+    const entryId = id(body?.entryId, "content row");
     const entry = await db.prepare("SELECT folder_id FROM content_entries WHERE id=?").bind(entryId).first<{ folder_id: number }>();
     if (!entry) throw new AuthError(404, "CONTENT_ENTRY_NOT_FOUND", "That content row was not found.");
     await db.prepare("DELETE FROM content_entries WHERE id=?").bind(entryId).run();

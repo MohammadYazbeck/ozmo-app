@@ -210,6 +210,8 @@ test("preserves submitted data while adding corrections, archives, and soft remo
   assert.match(database, /SELECT 1 FROM clients WHERE name=\? COLLATE NOCASE/);
   assert.match(reports, /CORRECTION_TOKEN_USED/);
   assert.match(reports, /is_correction/);
+  assert.match(reports, /user\.role === "account_manager"/);
+  assert.match(reports, /hasUnlimitedCorrections\s*\? \[\]\s*:/);
   assert.match(reports, /agency_observation/);
   assert.match(reports, /INVALID_REELS_SHOT/);
   assert.match(archives, /month_close_reset/);

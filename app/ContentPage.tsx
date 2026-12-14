@@ -30,7 +30,9 @@ type Entry = {
   extraSlot: number | null;
   date: string | null;
   description: string;
+  caption: string;
   reference: string;
+  driveLink: string;
   note: string;
   status: "draft" | "shot" | "production" | "posted" | "rejected";
   items: string[];
@@ -101,11 +103,37 @@ function referenceUrl(value: string) {
   }
 }
 
+function setContentFolderLocation(folderId: string | null) {
+  const url = new URL(window.location.href);
+  if (folderId) url.searchParams.set("contentFolder", folderId);
+  else url.searchParams.delete("contentFolder");
+  window.history.replaceState(window.history.state, "", url);
+}
+
 function ExternalLinkIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M14 5h5v5M19 5l-8 8" />
       <path d="M18 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+    </svg>
+  );
+}
+
+function ContentToolbarIcon({
+  name,
+}: {
+  name: "copy" | "pause" | "refresh" | "trash" | "link";
+}) {
+  const paths = {
+    copy: <><rect x="8" y="8" width="11" height="11" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>,
+    pause: <><path d="M9 8v8M15 8v8" /><circle cx="12" cy="12" r="9" /></>,
+    refresh: <><path d="M20 6v5h-5" /><path d="M18.5 16a8 8 0 1 1 .8-9.2L20 11" /></>,
+    trash: <><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5" /></>,
+    link: <><path d="M10 13a5 5 0 0 0 7.1.1l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1" /><path d="M14 11a5 5 0 0 0-7.1-.1l-2 2A5 5 0 0 0 12 20l1.1-1.1" /></>,
+  } as const;
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      {paths[name]}
     </svg>
   );
 }
@@ -128,6 +156,7 @@ export default function ContentPage({
     "account_manager",
     "task_manager",
   ].includes(userRole);
+  const canDeleteFolder = userRole === "admin";
   const [folders, setFolders] = useState<FolderSummary[]>([]);
   const [folder, setFolder] = useState<Folder | null>(null);
   const [tab, setTab] = useState<Entry["contentType"]>("reel");
@@ -146,6 +175,7 @@ export default function ContentPage({
     Record<string, EntrySaveState>
   >({});
   const dirtyEntryIds = useRef(new Set<string>());
+  const restoredFolder = useRef(false);
 
   const loadFolders = useCallback(async () => {
     try {
@@ -172,6 +202,7 @@ export default function ContentPage({
           result.folder.entries.map((entry) => [entry.id, entry]),
         ),
       );
+      setContentFolderLocation(result.folder.id);
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -181,6 +212,12 @@ export default function ContentPage({
   useEffect(() => {
     void loadFolders();
   }, [loadFolders]);
+  useEffect(() => {
+    if (restoredFolder.current) return;
+    restoredFolder.current = true;
+    const folderId = new URL(window.location.href).searchParams.get("contentFolder");
+    if (folderId && /^\d+$/.test(folderId)) void openFolder(folderId);
+  }, [openFolder]);
   useEffect(() => {
     if (folder) {
       setDrafts((current) =>
@@ -240,6 +277,7 @@ export default function ContentPage({
       );
       dirtyEntryIds.current.clear();
       setFolder(result.folder);
+      setContentFolderLocation(result.folder.id);
       setCreateOpen(false);
       setMessage(
         result.existing
@@ -303,7 +341,9 @@ export default function ContentPage({
           entryId,
           date: draft.date,
           description: draft.description,
+          caption: draft.caption,
           reference: draft.reference,
+          driveLink: draft.driveLink,
           note: draft.note,
           status: draft.status,
           items: draft.items,
@@ -365,6 +405,34 @@ export default function ContentPage({
       });
       dirtyEntryIds.current.delete(entry.id);
       setFolder(result.folder);
+      await loadFolders();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+  async function removeFolder() {
+    if (!folder || !canDeleteFolder) return;
+    if (
+      !window.confirm(
+        `Delete the ${MONTHS[folder.month - 1]} ${folder.year} content folder for ${folder.clientName}? All rows and its client share link will be permanently removed.`,
+      )
+    )
+      return;
+    setBusy("delete-folder");
+    setError("");
+    try {
+      await request<{ ok: boolean; deletedFolderId: string }>("/api/content", {
+        method: "DELETE",
+        body: JSON.stringify({ folderId: folder.id }),
+      });
+      dirtyEntryIds.current.clear();
+      setFolder(null);
+      setContentFolderLocation(null);
+      setDrafts({});
+      setEntryEditor(null);
+      setMessage("Content folder deleted.");
       await loadFolders();
     } catch (reason) {
       setError((reason as Error).message);
@@ -493,7 +561,9 @@ export default function ContentPage({
                 <th className="content-sheet-identity">Content</th>
                 <th className="content-sheet-date">Date</th>
                 <th className="content-sheet-description">Description</th>
+                <th className="content-sheet-caption">Caption</th>
                 <th className="content-sheet-reference">Reference</th>
+                <th className="content-sheet-drive">Drive link</th>
                 <th className="content-sheet-items">Items</th>
                 <th className="content-sheet-note">Internal note</th>
                 <th className="content-sheet-status">Status</th>
@@ -506,6 +576,7 @@ export default function ContentPage({
                 const isSaving = busy === entry.id;
                 const saveState = getEntrySaveState(entry.id);
                 const entryReferenceUrl = referenceUrl(draft.reference);
+                const entryDriveUrl = referenceUrl(draft.driveLink);
                 return (
                   <tr
                     key={entry.id}
@@ -520,7 +591,7 @@ export default function ContentPage({
                       openEntryEditor(entry);
                     }}
                   >
-                    <td className="content-sheet-identity">
+                    <td className="content-sheet-identity" data-label="Content">
                       <div className="content-sheet-code">
                         <span>
                           {entry.isExtra
@@ -557,7 +628,7 @@ export default function ContentPage({
                         </button>
                       </div>
                     </td>
-                    <td>
+                    <td className="content-sheet-mobile-date" data-label="Date">
                       <input
                         className="content-sheet-input"
                         aria-label={`Date for ${entry.code}`}
@@ -567,7 +638,7 @@ export default function ContentPage({
                         onClick={() => openEntryEditor(entry, "edit")}
                       />
                     </td>
-                    <td>
+                    <td className="content-sheet-mobile-description" data-label="Description">
                       <textarea
                         className="content-sheet-textarea"
                         aria-label={`Description for ${entry.code}`}
@@ -577,8 +648,22 @@ export default function ContentPage({
                         onClick={() => openEntryEditor(entry, "edit")}
                         placeholder="Content idea and execution details"
                       />
+                      <p className="content-sheet-description-preview">
+                        {draft.description || "No description yet."}
+                      </p>
                     </td>
-                    <td>
+                    <td className="content-sheet-mobile-detail" data-label="Caption">
+                      <textarea
+                        className="content-sheet-textarea"
+                        aria-label={`Caption for ${entry.code}`}
+                        rows={2}
+                        value={draft.caption}
+                        readOnly
+                        onClick={() => openEntryEditor(entry, "edit")}
+                        placeholder="Optional client caption"
+                      />
+                    </td>
+                    <td className="content-sheet-mobile-detail" data-label="Reference">
                       <div className="content-reference-field">
                         <input
                           className="content-sheet-input"
@@ -602,7 +687,31 @@ export default function ContentPage({
                         )}
                       </div>
                     </td>
-                    <td>
+                    <td className="content-sheet-mobile-detail" data-label="Drive link">
+                      <div className="content-reference-field">
+                        <input
+                          className="content-sheet-input"
+                          aria-label={`Drive link for ${entry.code}`}
+                          value={draft.driveLink}
+                          readOnly
+                          onClick={() => openEntryEditor(entry, "edit")}
+                          placeholder="Optional Drive link"
+                        />
+                        {entryDriveUrl && (
+                          <a
+                            href={entryDriveUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            title={`Open Drive link for ${entry.code}`}
+                            aria-label={`Open Drive link for ${entry.code} in a new tab`}
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            <ExternalLinkIcon />
+                          </a>
+                        )}
+                      </div>
+                    </td>
+                    <td className="content-sheet-mobile-detail" data-label="Items">
                       <div className="content-sheet-item-list">
                         {draft.items.map((item, index) => (
                           <button
@@ -633,7 +742,7 @@ export default function ContentPage({
                         </button>
                       </div>
                     </td>
-                    <td>
+                    <td className="content-sheet-mobile-detail" data-label="Internal note">
                       <textarea
                         className="content-sheet-textarea"
                         aria-label={`Internal note for ${entry.code}`}
@@ -644,7 +753,7 @@ export default function ContentPage({
                         placeholder="Hidden from client"
                       />
                     </td>
-                    <td>
+                    <td className="content-sheet-mobile-status" data-label="Status">
                       <select
                         className={`content-sheet-select status-${draft.status}`}
                         aria-label={`Status for ${entry.code}`}
@@ -668,7 +777,7 @@ export default function ContentPage({
                         <option value="rejected">Rejected</option>
                       </select>
                     </td>
-                    <td>
+                    <td className="content-sheet-mobile-actions" data-label="Actions">
                       <div className="content-sheet-row-actions">
                         <button
                           className="content-sheet-save"
@@ -705,7 +814,8 @@ export default function ContentPage({
                           }}
                           disabled={isSaving}
                         >
-                          ×
+                          <span className="content-delete-symbol" aria-hidden="true">×</span>
+                          <span className="content-delete-label">Delete</span>
                         </button>
                       </div>
                     </td>
@@ -732,6 +842,7 @@ export default function ContentPage({
     const editing = entryEditor.mode === "edit";
     const editorSaveState = getEntrySaveState(editorEntry.id);
     const editorReferenceUrl = referenceUrl(editorDraft.reference);
+    const editorDriveUrl = referenceUrl(editorDraft.driveLink);
     return (
       <div className="content-editor-backdrop" role="presentation">
         <section
@@ -812,6 +923,19 @@ export default function ContentPage({
                   />
                 </label>
                 <label className="wide">
+                  <span>Caption · optional</span>
+                  <textarea
+                    rows={4}
+                    value={editorDraft.caption}
+                    onChange={(event) =>
+                      patchEntry(editorEntry.id, {
+                        caption: event.target.value,
+                      })
+                    }
+                    placeholder="Caption shown to the client"
+                  />
+                </label>
+                <label className="wide">
                   <span>Reference · link or text</span>
                   <div className="content-reference-field is-editor">
                     <input
@@ -830,6 +954,32 @@ export default function ContentPage({
                         rel="noreferrer"
                         title="Open reference"
                         aria-label="Open reference in a new tab"
+                      >
+                        <ExternalLinkIcon />
+                      </a>
+                    )}
+                  </div>
+                </label>
+                <label className="wide">
+                  <span>Google Drive link · optional</span>
+                  <div className="content-reference-field is-editor">
+                    <input
+                      type="url"
+                      value={editorDraft.driveLink}
+                      onChange={(event) =>
+                        patchEntry(editorEntry.id, {
+                          driveLink: event.target.value,
+                        })
+                      }
+                      placeholder="https://drive.google.com/…"
+                    />
+                    {editorDriveUrl && (
+                      <a
+                        href={editorDriveUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="Open Drive link"
+                        aria-label="Open Drive link in a new tab"
                       >
                         <ExternalLinkIcon />
                       </a>
@@ -946,6 +1096,12 @@ export default function ContentPage({
                 <small>Description</small>
                 <p>{editorEntry.description || "No description yet."}</p>
               </section>
+              {editorEntry.caption && (
+                <section>
+                  <small>Caption</small>
+                  <p>{editorEntry.caption}</p>
+                </section>
+              )}
               {editorEntry.reference && (
                 <section>
                   <small>Reference</small>
@@ -962,6 +1118,20 @@ export default function ContentPage({
                   ) : (
                     <p>{editorEntry.reference}</p>
                   )}
+                </section>
+              )}
+              {editorEntry.driveLink && (
+                <section>
+                  <small>Google Drive</small>
+                  <a
+                    className="content-editor-reference-link"
+                    href={editorEntry.driveLink}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <span>{editorEntry.driveLink}</span>
+                    <ExternalLinkIcon />
+                  </a>
                 </section>
               )}
               {editorEntry.items.length > 0 && (
@@ -1010,51 +1180,88 @@ export default function ContentPage({
   if (folder)
     return (
       <div className="page-stack content-plan-page">
-        <header className="content-folder-heading">
+        <div className="content-folder-navigation">
           <button
+            className="content-folder-back"
             type="button"
             onClick={() => {
               setFolder(null);
+              setContentFolderLocation(null);
               setMessage("");
             }}
           >
-            ← All content
+            <span aria-hidden="true">←</span>
+            All content
           </button>
+        </div>
+        <header className="content-folder-heading">
           <div>
             <span>
               {folder.clientShortcut} · {folder.year}
             </span>
-            <h1>{folder.clientName}</h1>
+            <h1
+              className={
+                folder.clientName.length > 14
+                  ? "is-long"
+                  : folder.clientName.length > 9
+                    ? "is-medium"
+                    : undefined
+              }
+            >
+              {folder.clientName}
+            </h1>
             <p>
               {MONTHS[folder.month - 1]} {folder.year}
             </p>
           </div>
           {canManageSharing && (
-            <div className="content-share-actions">
-              <span className={folder.sharingEnabled ? "active" : ""}>
-                {folder.sharingEnabled ? "Shared" : "Private"}
-              </span>
-              {folder.sharingEnabled && (
+            <div className="content-folder-toolbar">
+              <div className={`content-folder-visibility ${folder.sharingEnabled ? "active" : ""}`}>
+                <i />
+                <span>
+                  <b>{folder.sharingEnabled ? "Shared" : "Private"}</b>
+                  <small>{folder.sharingEnabled ? "Client link is active" : "Only your team can view"}</small>
+                </span>
+              </div>
+              <div className="content-folder-link-actions">
+                {folder.sharingEnabled ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard
+                          .writeText(`${window.location.origin}${folder.shareUrl}`)
+                          .then(() => setMessage("Share link copied."));
+                      }}
+                    >
+                      <ContentToolbarIcon name="copy" />
+                      <span>Copy link</span>
+                    </button>
+                    <button type="button" onClick={() => void share(false)}>
+                      <ContentToolbarIcon name="pause" />
+                      <span>Disable</span>
+                    </button>
+                    <button type="button" onClick={() => void share(true, true)}>
+                      <ContentToolbarIcon name="refresh" />
+                      <span>New link</span>
+                    </button>
+                  </>
+                ) : (
+                  <button className="is-enable" type="button" onClick={() => void share(true)}>
+                    <ContentToolbarIcon name="link" />
+                    <span>Enable client link</span>
+                  </button>
+                )}
+              </div>
+              {canDeleteFolder && (
                 <button
+                  className="content-folder-delete-action"
                   type="button"
-                  onClick={() =>
-                    void navigator.clipboard.writeText(
-                      `${window.location.origin}${folder.shareUrl}`,
-                    )
-                  }
+                  onClick={() => void removeFolder()}
+                  disabled={busy === "delete-folder"}
                 >
-                  Copy link
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => void share(!folder.sharingEnabled)}
-              >
-                {folder.sharingEnabled ? "Disable" : "Enable sharing"}
-              </button>
-              {folder.sharingEnabled && (
-                <button type="button" onClick={() => void share(true, true)}>
-                  New link
+                  <ContentToolbarIcon name="trash" />
+                  <span>{busy === "delete-folder" ? "Deleting…" : "Delete"}</span>
                 </button>
               )}
             </div>

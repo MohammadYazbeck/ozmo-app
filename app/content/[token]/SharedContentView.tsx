@@ -21,7 +21,9 @@ type Entry = {
   extraSlot: number | null;
   date: string | null;
   description: string;
+  caption: string;
   reference: string;
+  driveLink: string;
   status: Status;
   items: string[];
 };
@@ -311,6 +313,8 @@ export default function SharedContentView({ token }: { token: string }) {
         extra: "إضافي",
         noDate: "لم يحدد تاريخ",
         reference: "المرجع",
+        caption: "الكابشن",
+        driveLink: "ملفات Google Drive",
         items: "العناصر",
         readMore: "عرض النص كاملاً",
         showLess: "عرض أقل",
@@ -336,6 +340,8 @@ export default function SharedContentView({ token }: { token: string }) {
         extra: "Extra",
         noDate: "No date selected",
         reference: "Reference",
+        caption: "Caption",
+        driveLink: "Google Drive files",
         items: "Items",
         readMore: "Read full text",
         showLess: "Show less",
@@ -404,6 +410,7 @@ export default function SharedContentView({ token }: { token: string }) {
     const parts = contentParts(entry.description);
     const isExpanded = expanded.has(entry.id);
     const referenceLink = safeUrl(entry.reference);
+    const driveLink = safeUrl(entry.driveLink);
     const isLong =
       entry.description.length > 420 ||
       entry.description.split(/\r?\n/).length > 7;
@@ -446,6 +453,12 @@ export default function SharedContentView({ token }: { token: string }) {
             </div>
           </section>
         )}
+        {entry.caption && (
+          <div className="scp-caption">
+            <small>{labels.caption}</small>
+            <MarkdownContent text={entry.caption} />
+          </div>
+        )}
         {entry.reference && (
           <div className="scp-reference">
             <small>{labels.reference}</small>
@@ -458,6 +471,12 @@ export default function SharedContentView({ token }: { token: string }) {
               <span>{entry.reference}</span>
             )}
           </div>
+        )}
+        {driveLink && (
+          <a className="scp-drive-link" href={driveLink} target="_blank" rel="noreferrer">
+            <span>{labels.driveLink}</span>
+            <Icon name="external" size={15} />
+          </a>
         )}
         {entry.items.length > 0 && (
           <div className="scp-items">

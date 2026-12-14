@@ -99,6 +99,7 @@ export async function GET(request: Request) {
 
     await ensureDatabase();
     const database = getD1();
+    const hasUnlimitedCorrections = user.role === "account_manager";
     const reportDate = damascusDate();
     const reportWindow = await getReportWindow(user.id, new Date(), database);
     const report = await database
@@ -143,7 +144,8 @@ export async function GET(request: Request) {
           status: "not_started",
            submittedAt: null,
            isLate: false,
-          editTokensRemaining: 1,
+          editTokensRemaining: hasUnlimitedCorrections ? -1 : 1,
+          unlimitedCorrections: hasUnlimitedCorrections,
           canCorrect: false,
           ...reportWindow,
           tasks: [],
@@ -177,11 +179,16 @@ export async function GET(request: Request) {
               reportWindow.reportDeadline,
             )
           : false,
-        editTokensRemaining: report.correction_used ? 0 : 1,
+        editTokensRemaining: hasUnlimitedCorrections
+          ? -1
+          : report.correction_used
+            ? 0
+            : 1,
+        unlimitedCorrections: hasUnlimitedCorrections,
         canCorrect:
           report.status === "submitted" &&
           !reportWindow.isLocked &&
-          !report.correction_used,
+          (hasUnlimitedCorrections || !report.correction_used),
         ...reportWindow,
         isLocked: report.status === "submitted" || reportWindow.isLocked,
         lockReason:
@@ -241,6 +248,7 @@ export async function POST(request: Request) {
 
     await ensureDatabase();
     const database = getD1();
+    const hasUnlimitedCorrections = user.role === "account_manager";
     const reportWindow = await getReportWindow(user.id, new Date(), database);
     if (reportWindow.isLocked) {
       throw new AuthError(
@@ -295,7 +303,11 @@ export async function POST(request: Request) {
         "Submit today’s report before using its one correction token.",
       );
     }
-    if (body.action === "correct" && current?.correction_used) {
+    if (
+      body.action === "correct" &&
+      current?.correction_used &&
+      !hasUnlimitedCorrections
+    ) {
       throw new AuthError(
         409,
         "CORRECTION_TOKEN_USED",
@@ -320,15 +332,17 @@ export async function POST(request: Request) {
         id: user.id,
         displayName: user.displayName,
       });
-      const statements: D1PreparedStatement[] = [
-        database
-          .prepare(
-            `INSERT INTO report_corrections
-               (report_id,corrected_by_user_id)
-             VALUES (?,?)`,
-          )
-          .bind(current.id, user.id),
-      ];
+      const statements: D1PreparedStatement[] = hasUnlimitedCorrections
+        ? []
+        : [
+            database
+              .prepare(
+                `INSERT INTO report_corrections
+                   (report_id,corrected_by_user_id)
+                 VALUES (?,?)`,
+              )
+              .bind(current.id, user.id),
+          ];
       const sessionAlertIds = new Set<number>();
       for (const task of tasks) {
         appendCommittedTaskStatements(statements, database, task, {
@@ -373,7 +387,8 @@ export async function POST(request: Request) {
         status: "submitted",
         corrected: true,
         reportId: String(current.id),
-        editTokensRemaining: 0,
+        editTokensRemaining: hasUnlimitedCorrections ? -1 : 0,
+        unlimitedCorrections: hasUnlimitedCorrections,
       });
     }
 

@@ -156,7 +156,9 @@ async function initializeDatabase(): Promise<void> {
       extra_slot INTEGER CHECK (extra_slot BETWEEN 1 AND 5),
       content_date TEXT,
       description TEXT NOT NULL DEFAULT '',
+      caption TEXT NOT NULL DEFAULT '',
       reference_value TEXT NOT NULL DEFAULT '',
+      drive_url TEXT NOT NULL DEFAULT '',
       internal_note TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','shot','production','posted','rejected')),
       created_by_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
@@ -609,6 +611,8 @@ async function initializeDatabase(): Promise<void> {
     "TEXT NOT NULL DEFAULT 'USD'",
   );
   await ensureColumn(database, "clients", "google_drive_url", "TEXT");
+  await ensureColumn(database, "content_entries", "caption", "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn(database, "content_entries", "drive_url", "TEXT NOT NULL DEFAULT ''");
   await ensureColumn(database, "clients", "client_brief", "TEXT NOT NULL DEFAULT ''");
   await ensureColumn(database, "clients", "calendar_enabled", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(database, "users", "email", "TEXT");
@@ -721,7 +725,7 @@ async function initializeDatabase(): Promise<void> {
 
 async function ensureColumn(
   database: D1Database,
-  tableName: "users" | "clients" | "tasks" | "sessions" | "portal_notifications" | "tickets" | "ticket_events",
+  tableName: "users" | "clients" | "tasks" | "sessions" | "portal_notifications" | "tickets" | "ticket_events" | "content_entries",
   columnName: string,
   definition: string,
 ) {

@@ -108,6 +108,7 @@ type DailyReport = {
   effectiveWorkEnd?: string;
   effectiveWorkDays?: number[];
   editTokensRemaining?: number;
+  unlimitedCorrections?: boolean;
   canCorrect?: boolean;
   tasks: ReportTask[];
   ticketActivity?: Array<{
@@ -295,6 +296,38 @@ type AppSection =
   | "tickets_all"
   | "tickets_mine"
   | "help";
+
+const APP_SECTIONS: readonly AppSection[] = [
+  "home", "reports", "inventory", "clients", "calendar", "content",
+  "sessions", "archive", "team", "activity", "settings", "history",
+  "tickets_all", "tickets_mine", "help",
+];
+
+function initialAppSection(): AppSection {
+  if (typeof window === "undefined") return "home";
+  const requested = new URL(window.location.href).searchParams.get("section");
+  const saved = window.localStorage.getItem("ozmo-active-section");
+  const candidate = requested ?? saved;
+  return APP_SECTIONS.includes(candidate as AppSection)
+    ? (candidate as AppSection)
+    : "home";
+}
+
+function canOpenSection(user: User, section: AppSection) {
+  if (user.role === "admin") {
+    return !["history", "help"].includes(section);
+  }
+  if (["reports", "archive", "team", "activity"].includes(section)) {
+    return false;
+  }
+  if (section === "tickets_all") {
+    return user.role === "account_manager" || user.role === "task_manager";
+  }
+  if (section === "sessions") {
+    return ["account_manager", "task_manager", "editor", "content_manager"].includes(user.role);
+  }
+  return true;
+}
 
 type ActionOption = {
   value: string;
@@ -1454,7 +1487,9 @@ function StaffReport({
         action === "submit"
           ? "Daily report submitted. Reminders are now stopped."
           : action === "correct"
-            ? "The missing work was added. Your correction token is now used."
+            ? report.unlimitedCorrections
+              ? "The missing work was added. You can correct this report again if needed."
+              : "The missing work was added. Your correction token is now used."
             : "Draft saved.",
       );
       await onRefresh();
@@ -1488,7 +1523,9 @@ function StaffReport({
             )}
             {submitted
               ? correctionMode
-                ? "One-time report correction"
+                ? report.unlimitedCorrections
+                  ? "Report correction"
+                  : "One-time report correction"
                 : "Report submitted"
               : locked
                 ? "Reporting closed"
@@ -1519,8 +1556,12 @@ function StaffReport({
           <span>
             {submitted
               ? correctionMode
-                ? "1 token will be used"
-                : report.editTokensRemaining
+                ? report.unlimitedCorrections
+                  ? "Unlimited corrections"
+                  : "1 token will be used"
+                : report.unlimitedCorrections
+                  ? "Unlimited corrections available"
+                  : report.editTokensRemaining
                   ? "1 correction token available"
                   : "Reminders stopped"
               : locked
@@ -1542,11 +1583,16 @@ function StaffReport({
             <Icon name="spark" size={21} />
           </div>
           <div>
-            <span className="eyebrow">1 correction token available</span>
+            <span className="eyebrow">
+              {report.unlimitedCorrections
+                ? "Unlimited corrections available"
+                : "1 correction token available"}
+            </span>
             <h2>Forgot something in your report?</h2>
             <p>
-              You can add missing work once before the deadline. Your original
-              report and inventory changes will stay untouched.
+              {report.unlimitedCorrections
+                ? "You can add missing work whenever needed before the deadline. Your original report and inventory changes stay safely recorded."
+                : "You can add missing work once before the deadline. Your original report and inventory changes will stay untouched."}
             </p>
           </div>
           <button
@@ -1559,7 +1605,7 @@ function StaffReport({
               setTasks([newTask(user.role, clients[0]?.id)]);
             }}
           >
-            Use correction token
+            {report.unlimitedCorrections ? "Correct report" : "Use correction token"}
           </button>
         </section>
       )}
@@ -1847,7 +1893,9 @@ function StaffReport({
                 >
                   {busy === "correct"
                     ? "Adding missing work…"
-                    : "Submit correction · use 1 token"}
+                    : report.unlimitedCorrections
+                      ? "Submit correction"
+                      : "Submit correction · use 1 token"}
                   {busy !== "correct" && <Icon name="check" size={17} />}
                 </button>
               </>
@@ -6724,7 +6772,7 @@ function AppShell({
 export default function OzmoApp() {
   const [phase, setPhase] = useState<"loading" | "setup" | "login" | "app">("loading");
   const [user, setUser] = useState<User | null>(null);
-  const [section, setSection] = useState<AppSection>("home");
+  const [section, setSection] = useState<AppSection>(initialAppSection);
   const [clients, setClients] = useState<Client[]>([]);
   const [report, setReport] = useState<DailyReport>({
     reportDate: todayInDamascus(),
@@ -6771,6 +6819,7 @@ export default function OzmoApp() {
           setTutorialOpen(true);
         }
       }
+      setSection((current) => canOpenSection(result.user, current) ? current : "home");
       setUser(result.user);
       setPhase("app");
     } catch {
@@ -6887,6 +6936,15 @@ export default function OzmoApp() {
   }, [loadSession]);
 
   useEffect(() => {
+    window.localStorage.setItem("ozmo-active-section", section);
+    const url = new URL(window.location.href);
+    if (section === "home") url.searchParams.delete("section");
+    else url.searchParams.set("section", section);
+    if (section !== "content") url.searchParams.delete("contentFolder");
+    window.history.replaceState(window.history.state, "", url);
+  }, [section]);
+
+  useEffect(() => {
     if (!user) return;
     void loadData();
     void loadNotifications();
@@ -6932,6 +6990,11 @@ export default function OzmoApp() {
     setTutorialOpen(false);
     setPhase("login");
     setSection("home");
+    window.localStorage.removeItem("ozmo-active-section");
+    const url = new URL(window.location.href);
+    url.searchParams.delete("section");
+    url.searchParams.delete("contentFolder");
+    window.history.replaceState(window.history.state, "", url);
   }
 
   async function completeTutorial() {
