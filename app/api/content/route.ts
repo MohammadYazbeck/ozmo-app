@@ -12,6 +12,7 @@ type EntryRow = {
   id: number; folder_id: number; content_type: string; content_code: string;
   sequence_number: number; display_order: number; is_extra: number; extra_slot: number | null;
   content_date: string | null; description: string; caption: string; reference_value: string; drive_url: string;
+  title: string; client_notes: string;
   internal_note: string; status: string; created_at: string; updated_at: string;
 };
 
@@ -67,7 +68,7 @@ async function loadFolder(folderId: number) {
   if (!folder) throw new AuthError(404, "CONTENT_FOLDER_NOT_FOUND", "That content folder was not found.");
   const entries = await db.prepare(
     `SELECT id,folder_id,content_type,content_code,sequence_number,display_order,is_extra,extra_slot,
-            content_date,description,caption,reference_value,drive_url,internal_note,status,created_at,updated_at
+            content_date,title,client_notes,description,caption,reference_value,drive_url,internal_note,status,created_at,updated_at
      FROM content_entries WHERE folder_id=?
      ORDER BY content_type,is_extra,display_order,id`,
   ).bind(folderId).all<EntryRow>();
@@ -89,6 +90,7 @@ async function loadFolder(folderId: number) {
         : entry.content_code,
       sequence: entry.sequence_number, displayOrder: entry.display_order,
       isExtra: Boolean(entry.is_extra), extraSlot: entry.extra_slot, date: entry.content_date,
+      title: entry.title, clientNotes: entry.client_notes,
       description: entry.description, caption: entry.caption, reference: entry.reference_value,
       driveLink: entry.drive_url, note: entry.internal_note,
       status: entry.status, createdAt: entry.created_at, updatedAt: entry.updated_at,
@@ -188,8 +190,15 @@ export async function PATCH(request: Request) {
       if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new AuthError(400, "INVALID_CONTENT_DATE", "Choose a valid date.");
       const items = normalizedItems(body.items);
       const statements: D1PreparedStatement[] = [
-        db.prepare("UPDATE content_entries SET content_date=?,description=?,caption=?,reference_value=?,drive_url=?,internal_note=?,status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-          .bind(date || null, clean(body.description, 4000, "Description"), clean(body.caption, 4000, "Caption"), clean(body.reference, 2048, "Reference"), optionalUrl(body.driveLink, "Drive link"), clean(body.note, 2000, "Note"), status, entryId),
+        db.prepare(`UPDATE content_entries SET title=COALESCE(?,title),client_notes=COALESCE(?,client_notes),
+          content_date=?,description=?,caption=?,reference_value=?,drive_url=?,internal_note=?,status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`)
+          .bind(
+            body.title === undefined ? null : clean(body.title, 160, "Title"),
+            body.clientNotes === undefined ? null : clean(body.clientNotes, 4000, "Client Notes"),
+            date || null, clean(body.description, 4000, "Description"), clean(body.caption, 4000, "Caption"),
+            clean(body.reference, 2048, "Reference"), optionalUrl(body.driveLink, "Drive link"),
+            clean(body.note, 2000, "Note"), status, entryId,
+          ),
         db.prepare("DELETE FROM content_entry_items WHERE entry_id=?").bind(entryId),
         ...items.map((item, index) => db.prepare("INSERT INTO content_entry_items (entry_id,item_text,display_order) VALUES (?,?,?)").bind(entryId, item, index)),
       ];

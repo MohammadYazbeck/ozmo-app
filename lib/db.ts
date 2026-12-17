@@ -156,6 +156,8 @@ async function initializeDatabase(): Promise<void> {
       extra_slot INTEGER CHECK (extra_slot BETWEEN 1 AND 5),
       content_date TEXT,
       description TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL DEFAULT '',
+      client_notes TEXT NOT NULL DEFAULT '',
       caption TEXT NOT NULL DEFAULT '',
       reference_value TEXT NOT NULL DEFAULT '',
       drive_url TEXT NOT NULL DEFAULT '',
@@ -611,6 +613,8 @@ async function initializeDatabase(): Promise<void> {
     "TEXT NOT NULL DEFAULT 'USD'",
   );
   await ensureColumn(database, "clients", "google_drive_url", "TEXT");
+  await ensureColumn(database, "content_entries", "title", "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn(database, "content_entries", "client_notes", "TEXT NOT NULL DEFAULT ''");
   await ensureColumn(database, "content_entries", "caption", "TEXT NOT NULL DEFAULT ''");
   await ensureColumn(database, "content_entries", "drive_url", "TEXT NOT NULL DEFAULT ''");
   await ensureColumn(database, "clients", "client_brief", "TEXT NOT NULL DEFAULT ''");

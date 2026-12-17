@@ -30,6 +30,8 @@ type Entry = {
   extraSlot: number | null;
   date: string | null;
   description: string;
+  title: string;
+  clientNotes: string;
   caption: string;
   reference: string;
   driveLink: string;
@@ -60,6 +62,14 @@ type EntryEditorState = {
   isNew: boolean;
 };
 type EntrySaveState = "saved" | "unsaved" | "saving" | "error";
+
+function ContentStatus({ status }: { status: Entry["status"] }) {
+  return (
+    <span className={`shared-status shared-status-${status}`}>
+      {status[0].toUpperCase() + status.slice(1)}
+    </span>
+  );
+}
 const MONTHS = [
   "January",
   "February",
@@ -341,6 +351,8 @@ export default function ContentPage({
           entryId,
           date: draft.date,
           description: draft.description,
+          title: draft.title,
+          clientNotes: draft.clientNotes,
           caption: draft.caption,
           reference: draft.reference,
           driveLink: draft.driveLink,
@@ -538,12 +550,11 @@ export default function ContentPage({
     return entrySaveStates[entryId] ?? "saved";
   }
   function renderSaveState(state: EntrySaveState) {
+    if (state === "saved") return null;
     return (
       <span className={`content-save-state is-${state}`} aria-live="polite">
         <i aria-hidden="true" />
-        {state === "saved"
-          ? "Saved"
-          : state === "unsaved"
+        {state === "unsaved"
             ? "Unsaved changes"
             : state === "saving"
               ? "Saving…"
@@ -566,7 +577,6 @@ export default function ContentPage({
                 <th className="content-sheet-drive">Drive link</th>
                 <th className="content-sheet-items">Items</th>
                 <th className="content-sheet-note">Internal note</th>
-                <th className="content-sheet-status">Status</th>
                 <th className="content-sheet-actions">Actions</th>
               </tr>
             </thead>
@@ -593,12 +603,24 @@ export default function ContentPage({
                   >
                     <td className="content-sheet-identity" data-label="Content">
                       <div className="content-sheet-code">
-                        <span>
+                        <span className="content-sheet-sequence">
                           {entry.isExtra
                             ? `Extra ${entry.extraSlot}`
                             : `#${entry.sequence}`}
                         </span>
-                        <strong>{entry.code}</strong>
+                        <strong dir="auto">
+                          {draft.title || entry.code}
+                          {draft.title && <small dir="ltr">{entry.code}</small>}
+                        </strong>
+                        <ContentStatus status={draft.status} />
+                        <button
+                          type="button"
+                          className="content-code-date"
+                          aria-label={`Edit date for ${entry.code}: ${draft.date || "No date selected"}`}
+                          onClick={() => openEntryEditor(entry, "edit")}
+                        >
+                          {draft.date || "No date selected"}
+                        </button>
                         {renderSaveState(saveState)}
                       </div>
                       <div className="content-sheet-order">
@@ -638,7 +660,7 @@ export default function ContentPage({
                         onClick={() => openEntryEditor(entry, "edit")}
                       />
                     </td>
-                    <td className="content-sheet-mobile-description" data-label="Description">
+                    <td className="content-sheet-mobile-detail" data-label="Description">
                       <textarea
                         className="content-sheet-textarea"
                         aria-label={`Description for ${entry.code}`}
@@ -648,9 +670,6 @@ export default function ContentPage({
                         onClick={() => openEntryEditor(entry, "edit")}
                         placeholder="Content idea and execution details"
                       />
-                      <p className="content-sheet-description-preview">
-                        {draft.description || "No description yet."}
-                      </p>
                     </td>
                     <td className="content-sheet-mobile-detail" data-label="Caption">
                       <textarea
@@ -753,30 +772,6 @@ export default function ContentPage({
                         placeholder="Hidden from client"
                       />
                     </td>
-                    <td className="content-sheet-mobile-status" data-label="Status">
-                      <select
-                        className={`content-sheet-select status-${draft.status}`}
-                        aria-label={`Status for ${entry.code}`}
-                        value={draft.status}
-                        onChange={() => undefined}
-                        onMouseDown={(event) => {
-                          event.preventDefault();
-                          openEntryEditor(entry, "edit");
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.preventDefault();
-                            openEntryEditor(entry, "edit");
-                          }
-                        }}
-                      >
-                        <option value="draft">Draft</option>
-                        <option value="shot">Shot</option>
-                        <option value="production">Production</option>
-                        <option value="posted">Posted</option>
-                        <option value="rejected">Rejected</option>
-                      </select>
-                    </td>
                     <td className="content-sheet-mobile-actions" data-label="Actions">
                       <div className="content-sheet-row-actions">
                         <button
@@ -789,6 +784,15 @@ export default function ContentPage({
                           disabled={isSaving}
                         >
                           {isSaving ? "Opening…" : "Open"}
+                        </button>
+                        <button
+                          className="content-sheet-edit"
+                          type="button"
+                          aria-label={`Edit ${entry.code}`}
+                          onClick={() => openEntryEditor(entry, "edit")}
+                          disabled={isSaving}
+                        >
+                          Edit
                         </button>
                         {entry.isExtra && (
                           <button
@@ -879,6 +883,17 @@ export default function ContentPage({
               }}
             >
               <div className="content-editor-grid">
+                <label className="wide">
+                  <span>Title</span>
+                  <input
+                    type="text"
+                    dir="auto"
+                    maxLength={160}
+                    autoFocus
+                    value={editorDraft.title ?? ""}
+                    onChange={(event) => patchEntry(editorEntry.id, { title: event.target.value })}
+                  />
+                </label>
                 <label>
                   <span>Date</span>
                   <input
@@ -912,7 +927,6 @@ export default function ContentPage({
                   <span>Description</span>
                   <textarea
                     rows={5}
-                    autoFocus
                     value={editorDraft.description}
                     onChange={(event) =>
                       patchEntry(editorEntry.id, {
@@ -933,6 +947,16 @@ export default function ContentPage({
                       })
                     }
                     placeholder="Caption shown to the client"
+                  />
+                </label>
+                <label className="wide">
+                  <span>Client Notes</span>
+                  <textarea
+                    dir="auto"
+                    rows={3}
+                    maxLength={4000}
+                    value={editorDraft.clientNotes ?? ""}
+                    onChange={(event) => patchEntry(editorEntry.id, { clientNotes: event.target.value })}
                   />
                 </label>
                 <label className="wide">
@@ -1068,30 +1092,22 @@ export default function ContentPage({
                     ? "Saving…"
                     : editorSaveState === "error"
                       ? "Try saving again"
-                      : editorSaveState === "saved"
-                        ? "Saved"
-                        : "Save content"}
+                      : "Save content"}
                 </button>
               </footer>
             </form>
           ) : (
             <div className="content-editor-view">
               <div className="content-editor-view-meta">
-                <span
-                  className={`shared-status shared-status-${editorEntry.status}`}
-                >
-                  {editorEntry.status === "draft"
-                    ? "Draft"
-                    : editorEntry.status === "shot"
-                      ? "Shot"
-                      : editorEntry.status === "production"
-                        ? "Production"
-                        : editorEntry.status === "posted"
-                          ? "Posted"
-                          : "Rejected"}
-                </span>
+                <ContentStatus status={editorEntry.status} />
                 <time>{editorEntry.date || "No date selected"}</time>
               </div>
+              {editorEntry.title && (
+                <section>
+                  <small>Title</small>
+                  <p dir="auto">{editorEntry.title}</p>
+                </section>
+              )}
               <section>
                 <small>Description</small>
                 <p>{editorEntry.description || "No description yet."}</p>
@@ -1100,6 +1116,12 @@ export default function ContentPage({
                 <section>
                   <small>Caption</small>
                   <p>{editorEntry.caption}</p>
+                </section>
+              )}
+              {editorEntry.clientNotes && (
+                <section>
+                  <small>Client Notes</small>
+                  <p dir="auto">{editorEntry.clientNotes}</p>
                 </section>
               )}
               {editorEntry.reference && (

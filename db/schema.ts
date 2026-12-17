@@ -134,6 +134,8 @@ export const contentEntries = sqliteTable(
     extraSlot: integer("extra_slot"),
     contentDate: text("content_date"),
     description: text("description").notNull().default(""),
+    title: text("title").notNull().default(""),
+    clientNotes: text("client_notes").notNull().default(""),
     caption: text("caption").notNull().default(""),
     referenceValue: text("reference_value").notNull().default(""),
     driveUrl: text("drive_url").notNull().default(""),
