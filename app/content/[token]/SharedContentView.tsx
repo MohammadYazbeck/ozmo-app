@@ -446,7 +446,7 @@ export default function SharedContentView({ token }: { token: string }) {
           <div className="scp-resources">
             {referenceLink ? (
               <a href={referenceLink} target="_blank" rel="noreferrer" title={entry.reference}>
-                {labels.reference} <Icon name="external" size={15} />
+                {labels.reference} <Icon name="external" size={18} />
               </a>
             ) : entry.reference?.trim() ? (
               <button type="button" aria-haspopup="dialog" onClick={() => openDetail(entry, "reference")}>
@@ -455,7 +455,7 @@ export default function SharedContentView({ token }: { token: string }) {
             ) : null}
             {driveLink && (
               <a className="scp-drive-link" href={driveLink} target="_blank" rel="noreferrer">
-                {labels.driveLink} <Icon name="external" size={15} />
+                {labels.driveLink} <Icon name="external" size={18} />
               </a>
             )}
             {entry.items.length > 0 && (
@@ -676,7 +676,9 @@ export default function SharedContentView({ token }: { token: string }) {
               <button type="button" onClick={() => dialog.current?.close()}>{labels.close}</button>
             </header>
             <div className="scp-reader-body" tabIndex={0}>
-              {detail.entry.title && <h3><bdi>{detail.entry.title}</bdi></h3>}
+              {(detail.field === "items" || detail.field === "reference") && detail.entry.title && (
+                <h3><bdi>{detail.entry.title}</bdi></h3>
+              )}
               {detail.field === "items" ? (
                 <ul>{detail.entry.items.map((item, index) => <li key={index} dir="auto">{item}</li>)}</ul>
               ) : detail.field === "reference" ? (

@@ -7506,9 +7506,29 @@ textarea:focus {
 .scp-markdown h3 { color: var(--scp-ink); font-size: 16px; font-weight: 700; }
 .scp-markdown ul, .scp-markdown ol { padding-inline-start: 20px; }
 .scp-markdown a { color: var(--scp-orange-dark); font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
-.scp-resources { display: flex; flex-wrap: wrap; gap: 4px 14px; }
-.scp-resources :is(a, button) { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0; border: 0; background: transparent; color: var(--scp-orange-dark); font-size: 12px; font-weight: 650; text-decoration: none; cursor: pointer; }
-.scp-resources :is(a, button):hover { text-decoration: underline; }
+.scp-resources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.scp-resources > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+.scp-resources :is(a, button) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 8px;
+  border: 1px solid #ffc9a9;
+  border-radius: 9px;
+  background: var(--scp-orange-soft);
+  color: var(--scp-orange-dark);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+.scp-resources svg { flex: none; }
+.scp-resources :is(a, button):hover { background: #ffe8d9; border-color: var(--scp-orange); }
+.scp-resources :is(a, button):active { background: #ffdbc4; }
 .scp-card-actions { display: flex; gap: 8px; margin-top: auto; padding-top: 14px; border-top: 1px solid var(--scp-line); }
 .scp-card-actions button, .scp-reader button {
   display: inline-flex;
@@ -7554,7 +7574,6 @@ html:has(.scp-reader[open]), body:has(.scp-reader[open]) { overflow: hidden; }
 @media (max-width: 600px) {
   .scp-reader { width: 100%; margin: auto 0 0; border-radius: 18px 18px 0 0; }
   .scp-reader-body { padding: 16px 16px calc(20px + env(safe-area-inset-bottom)); }
-  .scp-resources :is(a, button) { min-height: 44px; }
 }
 .scp-extras-section { margin-top: 34px; padding-top: 24px; border-top: 1px solid var(--scp-line); }
 .scp-extras-heading { display: flex; align-items: center; gap: 9px; margin-bottom: 15px; }
