@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -20,6 +21,7 @@ type Entry = {
   isExtra: boolean;
   extraSlot: number | null;
   date: string | null;
+  title: string;
   description: string;
   caption: string;
   reference: string;
@@ -36,6 +38,7 @@ type Folder = {
 };
 type Tab = ContentType;
 type View = "grid" | "list";
+type Detail = "description" | "caption" | "items" | "reference";
 
 const MONTH_AR = [
   "يناير",
@@ -57,7 +60,7 @@ function Icon({
   size = 18,
 }: {
   name:
-    "calendar" | "grid" | "list" | "chevron" | "refresh" | "external" | "empty";
+    "calendar" | "grid" | "list" | "description" | "caption" | "refresh" | "external" | "empty";
   size?: number;
 }) {
   const paths: Record<typeof name, ReactNode> = {
@@ -81,7 +84,8 @@ function Icon({
         <path d="M4 6h.01M4 12h.01M4 18h.01" />
       </>
     ),
-    chevron: <path d="m8 10 4 4 4-4" />,
+    description: <path d="M5 3h10l4 4v14H5zM14 3v5h5M9 12h6M9 16h4" />,
+    caption: <path d="M4 4h16v13H9l-5 4zM8 9h8M8 13h5" />,
     refresh: (
       <>
         <path d="M20 6v5h-5" />
@@ -232,21 +236,6 @@ function MarkdownContent({ text }: { text: string }) {
   return <div className="scp-markdown">{nodes}</div>;
 }
 
-function contentParts(description: string) {
-  const lines = description.split(/\r?\n/);
-  const headingIndex = lines.findIndex((line) =>
-    /^#{1,3}\s+\S/.test(line.trim()),
-  );
-  if (headingIndex < 0) return { title: "", body: description };
-  return {
-    title: lines[headingIndex].trim().replace(/^#{1,3}\s+/, ""),
-    body: lines
-      .filter((_, index) => index !== headingIndex)
-      .join("\n")
-      .trim(),
-  };
-}
-
 export default function SharedContentView({ token }: { token: string }) {
   const [folder, setFolder] = useState<Folder | null>(null);
   const [error, setError] = useState("");
@@ -254,7 +243,8 @@ export default function SharedContentView({ token }: { token: string }) {
   const [language, setLanguage] = useState<"en" | "ar">("ar");
   const [tab, setTab] = useState<Tab>("reel");
   const [view, setView] = useState<View>("grid");
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [detail, setDetail] = useState<{ entry: Entry; field: Detail } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -318,8 +308,8 @@ export default function SharedContentView({ token }: { token: string }) {
         caption: "الكابشن",
         driveLink: "ملفات Google Drive",
         items: "العناصر",
-        readMore: "عرض النص كاملاً",
-        showLess: "عرض أقل",
+        description: "الوصف",
+        close: "إغلاق",
         empty: "لا يوجد محتوى مضاف بعد",
         noResults: "لا يوجد محتوى في هذا القسم",
         noResultsCopy: "اختر نوع محتوى آخر لعرضه.",
@@ -347,8 +337,8 @@ export default function SharedContentView({ token }: { token: string }) {
         caption: "Caption",
         driveLink: "Google Drive files",
         items: "Items",
-        readMore: "Read full text",
-        showLess: "Show less",
+        description: "Description",
+        close: "Close",
         empty: "No content has been added yet",
         noResults: "No content in this category",
         noResultsCopy: "Choose another content type to view it.",
@@ -394,13 +384,12 @@ export default function SharedContentView({ token }: { token: string }) {
     setLanguage(next);
     window.localStorage.setItem("ozmo-content-language", next);
   }
-  function toggleExpanded(id: string) {
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  useEffect(() => {
+    if (detail && !dialog.current?.open) dialog.current?.showModal();
+  }, [detail]);
+
+  function openDetail(entry: Entry, field: Detail) {
+    setDetail({ entry, field });
   }
   const statusLabel = (value: Status) => labels[value];
   const typeLabel = (value: ContentType) =>
@@ -411,13 +400,11 @@ export default function SharedContentView({ token }: { token: string }) {
         : labels.stories;
 
   function card(entry: Entry) {
-    const parts = contentParts(entry.description);
-    const isExpanded = expanded.has(entry.id);
     const referenceLink = safeUrl(entry.reference);
     const driveLink = safeUrl(entry.driveLink);
-    const isLong =
-      entry.description.length > 420 ||
-      entry.description.split(/\r?\n/).length > 7;
+    const fields = (["description", "caption"] as const).filter(
+      (field) => entry[field]?.trim(),
+    );
     return (
       <article className="scp-card" key={entry.id}>
         <header className="scp-card-head">
@@ -431,10 +418,10 @@ export default function SharedContentView({ token }: { token: string }) {
                   : String(entry.displayOrder).padStart(2, "0")}
               </span>
             </div>
-            {parts.title && (
+            {entry.title?.trim() && (
               <div className="scp-card-title">
                 <small>{labels.title}</small>
-                <h2>{parts.title}</h2>
+                <h2><bdi>{entry.title}</bdi></h2>
               </div>
             )}
             <code dir="ltr">{entry.code}</code>
@@ -455,60 +442,39 @@ export default function SharedContentView({ token }: { token: string }) {
               : labels.noDate}
           </time>
         </div>
-        {(parts.body || (!parts.title && entry.description)) && (
-          <section
-            className={`scp-script ${isLong ? "is-long" : ""} ${isExpanded ? "is-expanded" : ""}`}
-          >
-            <div className="scp-script-content">
-              <MarkdownContent text={parts.body || entry.description} />
-            </div>
-          </section>
-        )}
-        {entry.caption && (
-          <div className="scp-caption">
-            <small>{labels.caption}</small>
-            <MarkdownContent text={entry.caption} />
-          </div>
-        )}
-        {entry.reference && (
-          <div className="scp-reference">
-            <small>{labels.reference}</small>
+        {(entry.reference?.trim() || driveLink || entry.items.length > 0) && (
+          <div className="scp-resources">
             {referenceLink ? (
-              <a href={referenceLink} target="_blank" rel="noreferrer">
-                <span dir="ltr">{entry.reference}</span>
-                <Icon name="external" size={15} />
+              <a href={referenceLink} target="_blank" rel="noreferrer" title={entry.reference}>
+                {labels.reference} <Icon name="external" size={15} />
               </a>
-            ) : (
-              <span>{entry.reference}</span>
+            ) : entry.reference?.trim() ? (
+              <button type="button" aria-haspopup="dialog" onClick={() => openDetail(entry, "reference")}>
+                {labels.reference}
+              </button>
+            ) : null}
+            {driveLink && (
+              <a className="scp-drive-link" href={driveLink} target="_blank" rel="noreferrer">
+                {labels.driveLink} <Icon name="external" size={15} />
+              </a>
+            )}
+            {entry.items.length > 0 && (
+              <button type="button" aria-haspopup="dialog" onClick={() => openDetail(entry, "items")}>
+                {labels.items} ({entry.items.length})
+              </button>
             )}
           </div>
         )}
-        {driveLink && (
-          <a className="scp-drive-link" href={driveLink} target="_blank" rel="noreferrer">
-            <span>{labels.driveLink}</span>
-            <Icon name="external" size={15} />
-          </a>
-        )}
-        {entry.items.length > 0 && (
-          <div className="scp-items">
-            <small>{labels.items}</small>
-            <div>
-              {entry.items.map((item, index) => (
-                <span key={`${entry.id}-${index}`}>{item}</span>
-              ))}
-            </div>
-          </div>
-        )}
-        {isLong && (
+        {fields.length > 0 && (
           <footer className="scp-card-actions">
-            <button
-              type="button"
-              onClick={() => toggleExpanded(entry.id)}
-              aria-expanded={isExpanded}
-            >
-              {isExpanded ? labels.showLess : labels.readMore}
-              <Icon name="chevron" size={16} />
-            </button>
+            {fields.map((field) => (
+              <button key={field} type="button" aria-haspopup="dialog"
+                aria-label={labels[field] + " · " + entry.code}
+                onClick={() => openDetail(entry, field)}>
+                <Icon name={field} size={17} />
+                {labels[field]}
+              </button>
+            ))}
           </footer>
         )}
       </article>
@@ -689,6 +655,39 @@ export default function SharedContentView({ token }: { token: string }) {
           </section>
         )}
       </div>
+      <dialog
+        ref={dialog}
+        className="scp-reader"
+        aria-labelledby="scp-reader-heading"
+        onClose={(event) => {
+          if (!event.currentTarget.open) setDetail(null);
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}
+      >
+        {detail && (
+          <div className="scp-reader-panel">
+            <header>
+              <div>
+                <h2 id="scp-reader-heading">{labels[detail.field]}</h2>
+                <bdi dir="ltr">{detail.entry.code}</bdi>
+              </div>
+              <button type="button" onClick={() => dialog.current?.close()}>{labels.close}</button>
+            </header>
+            <div className="scp-reader-body" tabIndex={0}>
+              {detail.entry.title && <h3><bdi>{detail.entry.title}</bdi></h3>}
+              {detail.field === "items" ? (
+                <ul>{detail.entry.items.map((item, index) => <li key={index} dir="auto">{item}</li>)}</ul>
+              ) : detail.field === "reference" ? (
+                <p dir="auto">{detail.entry.reference}</p>
+              ) : (
+                <MarkdownContent text={detail.entry[detail.field]} />
+              )}
+            </div>
+          </div>
+        )}
+      </dialog>
       <footer className="scp-footer">
         <div>
           <Image src="/ozmo-brand.png" alt="OZMO" width={120} height={40} />

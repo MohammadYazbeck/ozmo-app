@@ -243,7 +243,10 @@ test("ships monthly content folders with safe bilingual client sharing", async (
   assert.match(contentCode, /\$\{MONTHS\[month - 1\]\}-\$\{typeCode\(type\)\}/);
   assert.doesNotMatch(contentCode, /displayContentCode[\s\S]*String\(year\)/);
   assert.doesNotMatch(sharedApi, /internal_note/);
-  assert.match(sharedApi, /description,caption,reference_value,drive_url,status/);
+  assert.match(sharedApi, /title,description,caption,reference_value,drive_url,status/);
+  assert.match(sharedApi, /title: entry\.title/);
+  assert.match(sharedUi, /\{entry\.title\}[\s\S]*?\{entry\.code\}/);
+  assert.match(sharedUi, /MarkdownContent text=\{detail\.entry\[detail\.field\]\}/);
   assert.match(sharedApi, /sharing_enabled=1/);
   assert.match(sharedApi, /logoUpdatedAt/);
   assert.match(sharedLogoApi, /sharing_enabled=1/);
@@ -269,9 +272,11 @@ test("ships monthly content folders with safe bilingual client sharing", async (
   assert.doesNotMatch(sharedUi, /scp-mobile-filter-toggle/);
   assert.match(sharedUi, /MarkdownContent/);
   assert.match(sharedUi, /scp-client-logo/);
-  assert.match(sharedUi, /scp-script.*is-long/);
+  assert.match(sharedUi, /<dialog[\s\S]*aria-labelledby="scp-reader-heading"/);
+  assert.match(sharedUi, /showModal\(\)/);
   assert.match(sharedUi, /scp-extras-section/);
-  assert.match(sharedUi, /scp-caption/);
+  assert.match(sharedUi, /\["description", "caption"\]/);
+  assert.match(sharedUi, /openDetail\(entry, field\)/);
   assert.match(sharedUi, /scp-drive-link/);
   assert.match(staffUi, /\["content", "Content"/);
   assert.match(staffUi, /sidebar-collapse-toggle/);

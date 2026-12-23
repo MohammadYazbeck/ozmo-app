@@ -16,11 +16,11 @@ export async function GET(_request: Request, context: { params: Promise<{ token:
   if (!folder) return Response.json({ error: "This content link is unavailable." }, { status: 404 });
   const entries = await db.prepare(
     `SELECT id,content_type,content_code,sequence_number,display_order,is_extra,extra_slot,content_date,
-            description,caption,reference_value,drive_url,status
+            title,description,caption,reference_value,drive_url,status
      FROM content_entries WHERE folder_id=? ORDER BY content_type,is_extra,display_order,id`,
   ).bind(folder.id).all<{
     id: number; content_type: string; content_code: string; sequence_number: number; display_order: number; is_extra: number;
-    extra_slot: number | null; content_date: string | null; description: string; caption: string;
+    extra_slot: number | null; content_date: string | null; title: string; description: string; caption: string;
     reference_value: string; drive_url: string; status: string;
   }>();
   const ids = entries.results.map((entry) => entry.id);
@@ -41,7 +41,7 @@ export async function GET(_request: Request, context: { params: Promise<{ token:
           ? displayContentCode(folder.clientShortcut, folder.month, entry.content_type, entry.sequence_number, Boolean(entry.is_extra))
           : entry.content_code,
         displayOrder: entry.display_order, isExtra: Boolean(entry.is_extra), extraSlot: entry.extra_slot,
-        date: entry.content_date, description: entry.description, caption: entry.caption,
+        date: entry.content_date, title: entry.title, description: entry.description, caption: entry.caption,
         reference: entry.reference_value, driveLink: entry.drive_url,
         status: entry.status, items: items.results.filter((item) => item.entry_id === entry.id).map((item) => item.item_text),
       })),
