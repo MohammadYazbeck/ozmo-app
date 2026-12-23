@@ -312,6 +312,8 @@ export default function SharedContentView({ token }: { token: string }) {
         rejected: "مرفوض",
         extra: "إضافي",
         noDate: "لم يحدد تاريخ",
+        title: "العنوان",
+        publishDate: "تاريخ النشر",
         reference: "المرجع",
         caption: "الكابشن",
         driveLink: "ملفات Google Drive",
@@ -339,6 +341,8 @@ export default function SharedContentView({ token }: { token: string }) {
         rejected: "Rejected",
         extra: "Extra",
         noDate: "No date selected",
+        title: "Title",
+        publishDate: "Publish Date",
         reference: "Reference",
         caption: "Caption",
         driveLink: "Google Drive files",
@@ -427,7 +431,12 @@ export default function SharedContentView({ token }: { token: string }) {
                   : String(entry.displayOrder).padStart(2, "0")}
               </span>
             </div>
-            {parts.title && <h2>{parts.title}</h2>}
+            {parts.title && (
+              <div className="scp-card-title">
+                <small>{labels.title}</small>
+                <h2>{parts.title}</h2>
+              </div>
+            )}
             <code dir="ltr">{entry.code}</code>
           </div>
           <span className={`scp-status is-${entry.status}`}>
@@ -436,6 +445,8 @@ export default function SharedContentView({ token }: { token: string }) {
         </header>
         <div className="scp-card-date">
           <Icon name="calendar" size={15} />
+          <span>{labels.publishDate}</span>
+          <b aria-hidden="true">·</b>
           <time dateTime={entry.date ?? undefined}>
             {entry.date
               ? new Intl.DateTimeFormat(ar ? "ar-JO" : "en-GB", {

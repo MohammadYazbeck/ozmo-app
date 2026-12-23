@@ -7485,7 +7485,10 @@ textarea:focus {
 .scp-card-identity { min-width: 0; }
 .scp-card-kicker { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; color: var(--scp-orange-dark); font-size: 11px; font-weight: 800; }
 .scp-card-kicker b { color: #d4d4d8; }
+.scp-card-title { display: grid; gap: 3px; margin-bottom: 5px; }
+.scp-card-title > small { color: var(--scp-muted); font-size: 9px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; }
 .scp-card-identity h2 { margin: 0 0 5px; font-size: 17px; line-height: 1.4; letter-spacing: -.02em; }
+.scp-card-title h2 { margin: 0; }
 .scp-card-identity code { display: block; overflow: hidden; color: var(--scp-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
 .scp-status { flex: 0 0 auto; padding: 6px 9px; border-radius: 999px; font-size: 10px; font-weight: 800; white-space: nowrap; }
 .scp-status.is-draft { color: #52525b; background: #f4f4f5; }
@@ -7494,6 +7497,8 @@ textarea:focus {
 .scp-status.is-posted { color: #16794b; background: #e6f5ed; }
 .scp-status.is-rejected { color: #a63e3e; background: #fff0f0; }
 .scp-card-date { display: flex; align-items: center; gap: 7px; color: var(--scp-muted); font-size: 12px; }
+.scp-card-date > span { color: var(--scp-ink); font-weight: 750; }
+.scp-card-date > b { color: #d4d4d8; font-weight: 500; }
 .scp-script { position: relative; padding-top: 16px; border-top: 1px solid var(--scp-line); }
 .scp-script.is-long { transition: max-height 220ms ease; }
 .scp-script.is-long:not(.is-expanded) { max-height: 10.9em; overflow: hidden; }
